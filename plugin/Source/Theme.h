@@ -4,6 +4,20 @@
 
 namespace Theme
 {
+class StudioLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    StudioLookAndFeel();
+
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour& backgroundColour,
+                               bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&,
+                         bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+    void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
+                           float sliderPosProportional, float rotaryStartAngle, float rotaryEndAngle,
+                           juce::Slider&) override;
+};
+
 juce::Colour background();
 juce::Colour panel();
 juce::Colour panelAlt();
@@ -18,6 +32,6 @@ juce::Font titleFont(float size);
 juce::Font bodyFont(float size);
 
 void drawPanel(juce::Graphics& g, juce::Rectangle<float> area, juce::Colour fillColour, float cornerSize = 24.0f);
+void drawRecessedPanel(juce::Graphics& g, juce::Rectangle<float> area, float cornerSize = 16.0f);
 void drawOutline(juce::Graphics& g, juce::Rectangle<float> area, juce::Colour strokeColour, float cornerSize = 24.0f);
 } // namespace Theme
-

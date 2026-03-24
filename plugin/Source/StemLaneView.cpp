@@ -21,11 +21,15 @@ void styleTrackButton (juce::TextButton& button, juce::Colour fill, juce::Colour
 
 StemLaneView::StemLaneView()
 {
+    setOpaque (true);
     styleLaneLabel (stemNameLabel, 12.5f, Theme::accentSoft(), juce::Justification::centredLeft);
     styleLaneLabel (stemFileLabel, 11.0f, Theme::textMuted(), juce::Justification::centredLeft);
 
     stemNameLabel.setText ("Stem", juce::dontSendNotification);
     stemFileLabel.setText ("No file loaded", juce::dontSendNotification);
+    waveformView.setWaveformAppearance (Theme::accent(), 0.82f, 0.88f);
+    waveformView.setShowContainerChrome (false);
+    waveformView.setPlayheadGlowEnabled (false);
 
     addAndMakeVisible (stemNameLabel);
     addAndMakeVisible (stemFileLabel);
@@ -71,14 +75,26 @@ void StemLaneView::resized()
 void StemLaneView::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    Theme::drawPanel (g, bounds, Theme::panelAlt(), 14.0f);
-    Theme::drawOutline (g, bounds, Theme::accent().withAlpha (0.08f), 14.0f);
+    g.setColour (Theme::panelAlt());
+    g.fillRect (bounds);
+    g.setColour (juce::Colours::white.withAlpha (0.04f));
+    g.drawLine (bounds.getX() + 198.0f, bounds.getY() + 10.0f, bounds.getX() + 198.0f, bounds.getBottom() - 10.0f, 1.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.03f));
+    g.drawRect (bounds.toNearestInt(), 1);
 }
 
 void StemLaneView::setStemName (juce::String newName)
 {
     stemName = std::move (newName);
     stemNameLabel.setText (stemName, juce::dontSendNotification);
+
+    const auto upper = stemName.toUpperCase();
+    if (upper.contains ("RHYTHM"))
+        waveformView.setWaveformAppearance (Theme::accent(), 0.60f, 0.72f);
+    else if (upper.contains ("LEAD"))
+        waveformView.setWaveformAppearance (Theme::accentSoft(), 0.88f, 0.94f);
+    else
+        waveformView.setWaveformAppearance (Theme::accent(), 0.76f, 0.86f);
 }
 
 void StemLaneView::setStemFile (const juce::File& file)

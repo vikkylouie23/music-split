@@ -164,6 +164,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
       progressBar (progressValue),
       realtimeStretchSource (previewTransport, stemsMixer)
 {
+    setLookAndFeel (&lookAndFeel);
     previewFormatManager.registerBasicFormats();
     setSize (1400, 1120);
 
@@ -256,6 +257,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (transportTimeLabel);
     addAndMakeVisible (playbackSpeedLabel);
     addAndMakeVisible (masterVolumeLabel);
+    originalWaveformView.setWaveformAppearance (Theme::accent(), 0.85f, 0.90f);
+    originalWaveformView.setShowContainerChrome (false);
     addAndMakeVisible (originalWaveformView);
     stemsViewport.setViewedComponent (&stemsViewportContent, false);
     stemsViewport.setScrollBarsShown (true, false);
@@ -327,6 +330,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
                           &speed35Button, &speed50Button, &speed75Button, &speed85Button, &speed100Button })
         addAndMakeVisible (*button);
 
+    runButton.getProperties().set ("primaryAction", true);
+
     for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox })
         addAndMakeVisible (*combo);
 
@@ -352,7 +357,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     outputGainSlider.setColour (juce::Slider::rotarySliderFillColourId, Theme::accent());
     outputGainSlider.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colours::white.withAlpha (0.08f));
     outputGainSlider.setColour (juce::Slider::thumbColourId, Theme::accentSoft());
-    outputGainSlider.setColour (juce::Slider::textBoxBackgroundColourId, Theme::panel());
+    outputGainSlider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     outputGainSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     outputGainSlider.setColour (juce::Slider::textBoxTextColourId, Theme::text());
     addAndMakeVisible (outputGainSlider);
@@ -599,7 +604,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     realtimeStretchSource.setRate (selectedPlaybackRate);
     previewPlayer.setSource (&realtimeStretchSource);
     outputGainSlider.onValueChange();
-    startTimerHz (30);
+    startTimerHz (60);
 }
 
 GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
@@ -608,21 +613,17 @@ GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
     previewPlayer.setSource (nullptr);
     clearStandalonePreviewFile();
     detachPreviewAudioCallbackIfNeeded();
+    setLookAndFeel (nullptr);
 }
 
 void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    juce::ColourGradient gradient (Theme::background().brighter (0.06f), 0.0f, 0.0f,
-                                   Theme::background().darker (0.12f), 0.0f, static_cast<float> (getHeight()), false);
-    g.setGradientFill (gradient);
-    g.fillAll();
+    g.fillAll (Theme::background());
 
-    Theme::drawPanel (g, headerBounds.toFloat(), Theme::panelAlt(), 28.0f);
     Theme::drawPanel (g, sourcePanelBounds.toFloat(), Theme::panel(), 24.0f);
     Theme::drawPanel (g, statusPanelBounds.toFloat(), Theme::panel(), 24.0f);
     Theme::drawPanel (g, actionPanelBounds.toFloat(), Theme::panelAlt(), 24.0f);
 
-    Theme::drawOutline (g, headerBounds.toFloat(), Theme::accent().withAlpha (0.3f), 28.0f);
     Theme::drawOutline (g, sourcePanelBounds.toFloat(), juce::Colours::white.withAlpha (0.05f), 24.0f);
     Theme::drawOutline (g, statusPanelBounds.toFloat(), juce::Colours::white.withAlpha (0.05f), 24.0f);
     Theme::drawOutline (g, actionPanelBounds.toFloat(), juce::Colours::white.withAlpha (0.05f), 24.0f);
@@ -640,40 +641,40 @@ void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
     if (activeTab == EditorTab::separation && runButton.isVisible())
     {
         const auto pulse = cachedStatus.running
-                             ? (float) (0.65 + 0.35 * std::sin (juce::Time::getMillisecondCounterHiRes() * 0.008))
-                             : 0.18f;
-        drawGlow (g, runButton.getBounds().toFloat(), Theme::accent(), 3.0f, 0.12f + 0.18f * pulse);
+                             ? (float) (0.60 + 0.40 * std::sin (juce::Time::getMillisecondCounterHiRes() * 0.008))
+                             : 0.14f;
+        juce::Path glowPath;
+        glowPath.addRoundedRectangle (runButton.getBounds().toFloat().reduced (1.0f), 8.0f);
+        juce::DropShadow (Theme::accent().withAlpha (0.08f + 0.06f * pulse), 12, {}).drawForPath (g, glowPath);
+        juce::DropShadow (juce::Colours::white.withAlpha (0.025f + 0.025f * pulse), 3, {}).drawForPath (g, glowPath);
+        drawGlow (g, runButton.getBounds().toFloat(), Theme::accent(), 1.2f, 0.02f + 0.04f * pulse);
     }
 }
 
 void GuitarStemSplitAudioProcessorEditor::resized()
 {
     auto bounds = getLocalBounds().reduced (20);
-    headerBounds = bounds.removeFromTop (144);
-    bounds.removeFromTop (18);
+    headerBounds = {};
 
-    auto topRow = bounds.removeFromTop (500);
+    tabBarBounds = bounds.removeFromTop (40);
+    bounds.removeFromTop (14);
+
+    auto tabNav = tabBarBounds;
+    separationTabButton.setBounds (tabNav.removeFromLeft (136));
+    tabNav.removeFromLeft (10);
+    historyTabButton.setBounds (tabNav.removeFromLeft (120));
+    tabNav.removeFromLeft (10);
+    settingsTabButton.setBounds (tabNav.removeFromLeft (126));
+    titleLabel.setBounds (0, 0, 0, 0);
+    subtitleLabel.setBounds (0, 0, 0, 0);
+    monitorLabel.setBounds (0, 0, 0, 0);
+
+    auto topRow = bounds.removeFromTop (560);
     sourcePanelBounds = topRow.removeFromLeft (440);
     topRow.removeFromLeft (18);
     statusPanelBounds = topRow;
     bounds.removeFromTop (18);
     actionPanelBounds = bounds;
-
-    auto header = headerBounds.reduced (28, 22);
-    auto headerTop = header.removeFromTop (60);
-    titleLabel.setBounds (headerTop.removeFromLeft (420));
-    monitorLabel.setBounds (headerTop.removeFromRight (420));
-    subtitleLabel.setBounds (header.removeFromTop (28));
-    header.removeFromTop (18);
-    tabBarBounds = header.removeFromTop (40);
-
-    auto tabBounds = tabBarBounds;
-    auto tabNav = tabBounds.removeFromLeft (420);
-    separationTabButton.setBounds (tabNav.removeFromLeft (136));
-    tabNav.removeFromLeft (12);
-    historyTabButton.setBounds (tabNav.removeFromLeft (120));
-    tabNav.removeFromLeft (12);
-    settingsTabButton.setBounds (tabNav.removeFromLeft (126));
     runButton.setBounds (0, 0, 0, 0);
 
     auto source = sourcePanelBounds.reduced (22);
@@ -729,6 +730,7 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     stemsViewport.setBounds (stemsBounds);
 
     progressCardBounds = {};
+    masterVolumeCardBounds = {};
     summaryCardBounds = {};
     errorCardBounds = {};
 
@@ -737,13 +739,13 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     action.removeFromTop (10);
     runButton.setBounds (action.removeFromTop (56));
     action.removeFromTop (8);
-    progressCardBounds = action.removeFromTop (92);
+    progressCardBounds = action.removeFromTop (116);
     auto progress = progressCardBounds.reduced (14, 12);
     statusLabel.setBounds (progress.removeFromTop (28));
     progress.removeFromTop (6);
-    progressBar.setBounds (progress.removeFromTop (16));
-    progress.removeFromTop (6);
-    stepsLabel.setBounds (progress.removeFromTop (24));
+    stepsLabel.setBounds (progress.removeFromTop (20));
+    progress.removeFromTop (8);
+    progressBar.setBounds (progress.removeFromTop (18));
 
     action.removeFromTop (8);
     auto transportRow = action.removeFromTop (42);
@@ -759,9 +761,13 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     transportTimeLabel.setBounds (transportRow.removeFromRight (160));
 
     action.removeFromTop (8);
-    playbackSpeedLabel.setBounds (action.removeFromTop (16));
-    action.removeFromTop (6);
-    auto speedRow = action.removeFromTop (30);
+    auto lowerArea = action;
+    auto rightColumn = lowerArea.removeFromRight (190);
+    lowerArea.removeFromRight (14);
+
+    playbackSpeedLabel.setBounds (lowerArea.removeFromTop (16));
+    lowerArea.removeFromTop (6);
+    auto speedRow = lowerArea.removeFromTop (30);
     speed35Button.setBounds (speedRow.removeFromLeft (64));
     speedRow.removeFromLeft (8);
     speed50Button.setBounds (speedRow.removeFromLeft (64));
@@ -772,18 +778,18 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     speedRow.removeFromLeft (8);
     speed100Button.setBounds (speedRow.removeFromLeft (68));
 
-    action.removeFromTop (8);
-    auto buttonRow = action.removeFromTop (38);
+    lowerArea.removeFromTop (10);
+    auto buttonRow = lowerArea.removeFromTop (38);
     cancelButton.setBounds (buttonRow.removeFromLeft (120));
     buttonRow.removeFromLeft (10);
     openOutputButton.setBounds (buttonRow.removeFromLeft (150));
     buttonRow.removeFromLeft (10);
     openLogButton.setBounds (buttonRow.removeFromLeft (120));
 
-    action.removeFromTop (8);
-    masterVolumeLabel.setBounds (action.removeFromTop (16));
-    action.removeFromTop (6);
-    outputGainSlider.setBounds (action.removeFromTop (112).removeFromLeft (112));
+    rightColumn.removeFromTop (4);
+    masterVolumeLabel.setBounds (rightColumn.removeFromTop (18));
+    rightColumn.removeFromTop (8);
+    outputGainSlider.setBounds (rightColumn.removeFromTop (114).withSizeKeepingCentre (106, 106));
 
     summaryCardBounds = {};
     errorCardBounds = {};

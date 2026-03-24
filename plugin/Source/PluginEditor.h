@@ -7,6 +7,7 @@
 #include "PluginProcessor.h"
 #include "RealtimeTimeStretchAudioSource.h"
 #include "StemLaneView.h"
+#include "Theme.h"
 #include "WaveformOverview.h"
 
 #if JucePlugin_Build_Standalone
@@ -106,6 +107,7 @@ private:
     static juce::String formatElapsedLabel (double elapsedSeconds);
 
     GuitarStemSplitAudioProcessor& audioProcessor;
+    Theme::StudioLookAndFeel lookAndFeel;
 
     juce::Label titleLabel;
     juce::Label subtitleLabel;
@@ -226,6 +228,7 @@ private:
     juce::Rectangle<int> waveformBounds;
     juce::Rectangle<int> stemsBounds;
     juce::Rectangle<int> progressCardBounds;
+    juce::Rectangle<int> masterVolumeCardBounds;
     juce::Rectangle<int> summaryCardBounds;
     juce::Rectangle<int> errorCardBounds;
 
