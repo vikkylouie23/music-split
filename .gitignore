@@ -22,4 +22,4 @@ stems/
 artifacts/
 runtime/
 plugin_build/
-
+releases/*/source.zip

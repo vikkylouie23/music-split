@@ -13,8 +13,8 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ -n "$(git status --porcelain)" ]]; then
-  echo "Working tree is not clean. Commit or stash your changes before restoring the baseline."
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "Tracked changes are present. Commit or stash them before restoring the baseline."
   exit 1
 fi
 
