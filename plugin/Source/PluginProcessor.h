@@ -1,6 +1,8 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 
 #include "BackendBridge.h"
 
@@ -66,6 +68,14 @@ public:
     void setExportMidSideDebug (bool shouldExport);
     bool getExportMidSideDebug() const;
 
+    bool hasPreviewFileLoaded() const;
+    bool isPreviewPlaying() const;
+    double getPreviewPositionSeconds() const;
+    double getPreviewLengthSeconds() const;
+    void setPreviewPlaying (bool shouldPlay);
+    void stopPreview();
+    void setPreviewPositionSeconds (double seconds);
+
     bool launchCurrentJob();
     void cancelCurrentJob();
 
@@ -73,9 +83,15 @@ public:
 
 private:
     juce::File defaultOutputDirectoryFor (const juce::File& inputFile) const;
+    bool loadPreviewFile (const juce::File& file);
+    void clearPreviewFile();
 
     juce::AudioProcessorValueTreeState state;
     BackendBridge backendBridge;
+    juce::AudioFormatManager formatManager;
+    juce::AudioTransportSource previewTransport;
+    std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
+    mutable juce::CriticalSection previewLock;
     juce::File selectedInputFile;
     juce::File selectedOutputDirectory;
     juce::String selectedPreset { "ultra-clean" };

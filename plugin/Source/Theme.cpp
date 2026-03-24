@@ -2,18 +2,26 @@
 
 namespace Theme
 {
-juce::Colour background()  { return juce::Colour::fromRGB (15, 22, 26); }
-juce::Colour panel()       { return juce::Colour::fromRGB (28, 40, 46); }
-juce::Colour panelAlt()    { return juce::Colour::fromRGB (34, 53, 61); }
-juce::Colour accent()      { return juce::Colour::fromRGB (244, 143, 66); }
-juce::Colour accentSoft()  { return juce::Colour::fromRGB (255, 202, 135); }
-juce::Colour danger()      { return juce::Colour::fromRGB (220, 92, 75); }
-juce::Colour text()        { return juce::Colour::fromRGB (245, 240, 227); }
-juce::Colour textMuted()   { return juce::Colour::fromRGB (170, 178, 174); }
+juce::Colour background()  { return juce::Colour::fromString ("ff121212"); }
+juce::Colour panel()       { return juce::Colour::fromRGB (25, 28, 31); }
+juce::Colour panelAlt()    { return juce::Colour::fromRGB (31, 35, 39); }
+juce::Colour accent()      { return juce::Colour::fromString ("ff00E5FF"); }
+juce::Colour accentSoft()  { return juce::Colour::fromRGB (124, 244, 255); }
+juce::Colour danger()      { return juce::Colour::fromRGB (255, 112, 136); }
+juce::Colour text()        { return juce::Colour::fromRGB (236, 242, 248); }
+juce::Colour textMuted()   { return juce::Colour::fromRGB (139, 149, 158); }
 
-juce::Font headlineFont (float size) { return juce::Font ("Avenir Next", size, juce::Font::bold); }
-juce::Font titleFont    (float size) { return juce::Font ("Avenir Next", size, juce::Font::bold); }
-juce::Font bodyFont     (float size) { return juce::Font ("Avenir Next", size, juce::Font::plain); }
+namespace
+{
+juce::Font makeInterFont (float size, int styleFlags)
+{
+    return juce::Font (juce::FontOptions ("Inter", size, styleFlags));
+}
+} // namespace
+
+juce::Font headlineFont (float size) { return makeInterFont (size, juce::Font::bold); }
+juce::Font titleFont    (float size) { return makeInterFont (size, juce::Font::bold); }
+juce::Font bodyFont     (float size) { return makeInterFont (size, juce::Font::plain); }
 
 void drawPanel (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour fillColour, float cornerSize)
 {
@@ -29,4 +37,3 @@ void drawOutline (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour s
     g.drawRoundedRectangle (area, cornerSize, 1.2f);
 }
 } // namespace Theme
-

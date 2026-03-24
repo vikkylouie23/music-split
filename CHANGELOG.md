@@ -1,5 +1,15 @@
 # Changelog
 
+## standalone-realtime-speed-2026-03-25
+
+- Added DAW-style waveform preview workflow in the standalone app, including original-track preview, loop playback, and stem lane monitoring.
+- Added per-stem `Solo / Mute` monitoring with aligned transport behavior.
+- Added standalone master volume control as a rotary knob.
+- Replaced offline-only preview-rate switching with vendored `SoundTouch 2.4.0` realtime pitch-preserved speed control for `25% / 50% / 75% / 100%`.
+- Kept the older Python preview-stretch path as a fallback safety path instead of the main playback path.
+- Slimmed the vendored `SoundTouch` payload to only the files needed for this repo and documented the import in `third_party/soundtouch/VENDORED.md`.
+- Added local smoke tests for standalone preview playback and realtime stretch playback.
+
 ## standalone-baseline-2026-03-24
 
 - Established the standalone app as the primary development target.

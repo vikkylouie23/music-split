@@ -1,0 +1,40 @@
+#pragma once
+
+#include <juce_gui_extra/juce_gui_extra.h>
+
+#include "WaveformOverview.h"
+
+class StemLaneView final : public juce::Component
+{
+public:
+    StemLaneView();
+
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+    void setStemName (juce::String newName);
+    void setStemFile (const juce::File& file);
+    void clearStem();
+    void setPlayheadSeconds (double seconds, double durationSeconds);
+    void setSoloState (bool shouldSolo);
+    void setMuteState (bool shouldMute);
+    const juce::String& getStemName() const noexcept;
+
+    std::function<void(bool)> onSoloChanged;
+    std::function<void(bool)> onMuteChanged;
+
+private:
+    juce::Label stemNameLabel;
+    juce::Label stemFileLabel;
+    juce::TextButton soloButton { "S" };
+    juce::TextButton muteButton { "M" };
+    WaveformOverview waveformView;
+    juce::File currentStemFile;
+    juce::String stemName;
+    bool soloed = false;
+    bool muted = false;
+
+    void refreshButtonAppearance();
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StemLaneView)
+};

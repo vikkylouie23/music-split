@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "guitar-stem-split"
 version = "0.1.0"
-description = "Offline guitar-focused music source separation backend for the Guitar Stem Split AU/VST3 plugin."
+description = "Offline guitar-focused music source separation backend for the Guitar Stem Split standalone app."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

@@ -6,8 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 
 option(GSS_FETCH_JUCE "Download JUCE with FetchContent when JUCE_DIR is not set." ON)
-option(GSS_BUILD_STANDALONE "Build the macOS standalone app target." ON)
-option(GSS_BUILD_PLUGIN_FORMATS "Build AU/VST3 plugin targets in addition to the standalone app." OFF)
 
 include(FetchContent)
 
@@ -29,23 +27,36 @@ set(GSS_BACKEND_DIR "${CMAKE_CURRENT_SOURCE_DIR}/python" CACHE PATH "Python back
 set(GSS_MODELS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models" CACHE PATH "Model directory to bundle")
 set(GSS_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime" CACHE PATH "Python runtime directory to bundle")
 
-set(GSS_PLUGIN_FORMATS)
-if(GSS_BUILD_STANDALONE)
-  list(APPEND GSS_PLUGIN_FORMATS Standalone)
-endif()
-if(GSS_BUILD_PLUGIN_FORMATS)
-  list(APPEND GSS_PLUGIN_FORMATS AU VST3)
-endif()
-if(NOT GSS_PLUGIN_FORMATS)
-  message(FATAL_ERROR "Enable GSS_BUILD_STANDALONE and/or GSS_BUILD_PLUGIN_FORMATS.")
-endif()
+add_library(gss_soundtouch STATIC
+  third_party/soundtouch/source/SoundTouch/AAFilter.cpp
+  third_party/soundtouch/source/SoundTouch/cpu_detect_x86.cpp
+  third_party/soundtouch/source/SoundTouch/FIFOSampleBuffer.cpp
+  third_party/soundtouch/source/SoundTouch/FIRFilter.cpp
+  third_party/soundtouch/source/SoundTouch/InterpolateCubic.cpp
+  third_party/soundtouch/source/SoundTouch/InterpolateLinear.cpp
+  third_party/soundtouch/source/SoundTouch/InterpolateShannon.cpp
+  third_party/soundtouch/source/SoundTouch/PeakFinder.cpp
+  third_party/soundtouch/source/SoundTouch/RateTransposer.cpp
+  third_party/soundtouch/source/SoundTouch/SoundTouch.cpp
+  third_party/soundtouch/source/SoundTouch/TDStretch.cpp
+)
+
+target_include_directories(gss_soundtouch
+  PUBLIC
+    third_party/soundtouch/include
+)
+
+target_compile_definitions(gss_soundtouch
+  PRIVATE
+    SOUNDTOUCH_FLOAT_SAMPLES=1
+)
 
 juce_add_plugin(GuitarStemSplit
   COMPANY_NAME "OpenAI"
   PRODUCT_NAME "${GSS_PLUGIN_NAME}"
   PLUGIN_MANUFACTURER_CODE Open
   PLUGIN_CODE Gss1
-  FORMATS ${GSS_PLUGIN_FORMATS}
+  FORMATS Standalone
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
   NEEDS_MIDI_OUTPUT FALSE
@@ -62,14 +73,21 @@ target_sources(GuitarStemSplit
     plugin/Source/PluginEditor.h
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginProcessor.h
+    plugin/Source/RealtimeTimeStretchAudioSource.cpp
+    plugin/Source/RealtimeTimeStretchAudioSource.h
     plugin/Source/Theme.cpp
     plugin/Source/Theme.h
+    plugin/Source/StemLaneView.cpp
+    plugin/Source/StemLaneView.h
+    plugin/Source/WaveformOverview.cpp
+    plugin/Source/WaveformOverview.h
 )
 
 target_compile_definitions(GuitarStemSplit
   PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
     GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
@@ -83,6 +101,7 @@ target_link_libraries(GuitarStemSplit
     juce::juce_audio_processors
     juce::juce_gui_extra
     juce::juce_dsp
+    gss_soundtouch
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags
@@ -100,10 +119,68 @@ function(gss_copy_directory_if_exists target source_dir destination_subdir)
   )
 endfunction()
 
-foreach(wrapperTarget IN ITEMS GuitarStemSplit_AU GuitarStemSplit_VST3 GuitarStemSplit_Standalone)
-  if(TARGET ${wrapperTarget})
-    gss_copy_directory_if_exists(${wrapperTarget} "${GSS_BACKEND_DIR}" "backend/python")
-    gss_copy_directory_if_exists(${wrapperTarget} "${GSS_MODELS_DIR}" "backend/models")
-    gss_copy_directory_if_exists(${wrapperTarget} "${GSS_RUNTIME_DIR}" "runtime")
-  endif()
-endforeach()
+if(TARGET GuitarStemSplit_Standalone)
+  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_BACKEND_DIR}" "backend/python")
+  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_MODELS_DIR}" "backend/models")
+  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_RUNTIME_DIR}" "runtime")
+endif()
+
+add_executable(gss_preview_smoke
+  tools/gss_preview_smoke.cpp
+  plugin/Source/PluginEditor.cpp
+  plugin/Source/PluginEditor.h
+  plugin/Source/PluginProcessor.cpp
+  plugin/Source/PluginProcessor.h
+  plugin/Source/RealtimeTimeStretchAudioSource.cpp
+  plugin/Source/RealtimeTimeStretchAudioSource.h
+  plugin/Source/BackendBridge.cpp
+  plugin/Source/BackendBridge.h
+  plugin/Source/Theme.cpp
+  plugin/Source/Theme.h
+  plugin/Source/StemLaneView.cpp
+  plugin/Source/StemLaneView.h
+  plugin/Source/WaveformOverview.cpp
+  plugin/Source/WaveformOverview.h
+)
+
+target_compile_definitions(gss_preview_smoke
+  PRIVATE
+    JucePlugin_Build_Standalone=1
+    JucePlugin_Name="Guitar Stem Split"
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
+    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
+    GSS_BUNDLED_BACKEND_RELATIVE="backend/python"
+    GSS_BUNDLED_MODELS_RELATIVE="backend/models"
+)
+
+target_link_libraries(gss_preview_smoke
+  PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_extra
+    juce::juce_dsp
+    gss_soundtouch
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+
+add_executable(gss_realtime_stretch_smoke
+  tools/gss_realtime_stretch_smoke.cpp
+  plugin/Source/RealtimeTimeStretchAudioSource.cpp
+  plugin/Source/RealtimeTimeStretchAudioSource.h
+)
+
+target_link_libraries(gss_realtime_stretch_smoke
+  PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_extra
+    juce::juce_dsp
+    gss_soundtouch
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)

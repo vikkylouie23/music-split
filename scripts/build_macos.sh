@@ -5,22 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${GSS_BUILD_DIR:-${ROOT_DIR}/plugin_build}"
 RUNTIME_DIR="${GSS_RUNTIME_DIR:-${ROOT_DIR}/runtime}"
 PYTHON_BIN="${RUNTIME_DIR}/bin/python3"
-WITH_PLUGIN_FORMATS="${GSS_WITH_PLUGIN_FORMATS:-0}"
-USER_CMAKE_ARGS=()
-
-for arg in "$@"; do
-  case "${arg}" in
-    --with-plugins)
-      WITH_PLUGIN_FORMATS=1
-      ;;
-    --standalone-only)
-      WITH_PLUGIN_FORMATS=0
-      ;;
-    *)
-      USER_CMAKE_ARGS+=("${arg}")
-      ;;
-  esac
-done
+USER_CMAKE_ARGS=("$@")
 
 if [[ ! -x "${PYTHON_BIN}" ]]; then
   /usr/bin/python3 -m venv "${RUNTIME_DIR}"
@@ -52,12 +37,6 @@ fi
 
 cmake_args=("${USER_CMAKE_ARGS[@]}")
 cmake_args+=("-DGSS_RUNTIME_DIR=${RUNTIME_DIR}")
-cmake_args+=("-DGSS_BUILD_STANDALONE=ON")
-if [[ "${WITH_PLUGIN_FORMATS}" == "1" ]]; then
-  cmake_args+=("-DGSS_BUILD_PLUGIN_FORMATS=ON")
-else
-  cmake_args+=("-DGSS_BUILD_PLUGIN_FORMATS=OFF")
-fi
 "${CMAKE_BIN}" -S "${ROOT_DIR}" -B "${BUILD_DIR}" "${cmake_args[@]}"
 "${CMAKE_BIN}" --build "${BUILD_DIR}" --config Release
 
@@ -66,9 +45,4 @@ echo "Build finished."
 echo "Build directory: ${BUILD_DIR}"
 echo "Runtime directory: ${RUNTIME_DIR}"
 echo "Standalone app: ${BUILD_DIR}/GuitarStemSplit_artefacts/Standalone/Guitar Stem Split.app"
-if [[ "${WITH_PLUGIN_FORMATS}" == "1" ]]; then
-  echo "Plugin formats: AU + VST3 enabled"
-  echo "If you need AU validation, run: auval -v aufx Open Gss1"
-else
-  echo "Plugin formats: disabled (pass --with-plugins to build AU/VST3 too)"
-fi
+echo "Standalone-only build configured."

@@ -1,10 +1,20 @@
 #pragma once
 
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 
 #include "PluginProcessor.h"
+#include "RealtimeTimeStretchAudioSource.h"
+#include "StemLaneView.h"
+#include "WaveformOverview.h"
+
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
 
 class GuitarStemSplitAudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                                  public juce::FileDragAndDropTarget,
                                                   private juce::Timer,
                                                   private BackendBridge::Listener
 {
@@ -14,8 +24,30 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragEnter (const juce::StringArray& files, int x, int y) override;
+    void fileDragExit (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
+    struct StemTrackState
+    {
+        juce::String stemName;
+        juce::File file;
+        juce::File playbackFile;
+        bool soloed = false;
+        bool muted = false;
+        std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
+        std::unique_ptr<juce::AudioTransportSource> transport;
+    };
+
+    enum class EditorTab
+    {
+        separation,
+        history,
+        settings,
+    };
+
     void timerCallback() override;
     void backendStatusChanged (const BackendBridge::Status& newStatus) override;
     void refreshUi();
@@ -30,6 +62,45 @@ private:
     juce::File historyFile() const;
     juce::var* selectedHistoryEntry();
     juce::String currentWorkflowLabel() const;
+    void setActiveTab (EditorTab tab);
+    void refreshTabState();
+    void refreshVisibleSections();
+    void refreshRunButtonAppearance();
+    void refreshSettingsSummary();
+    void refreshPreviewState();
+    void refreshTransportButtons();
+    void refreshSpeedButtons();
+    void refreshStemLanes();
+    void loadStemLanesFromManifest (const juce::File& manifestFile);
+    void importAudioFile (const juce::File& file);
+    bool loadStandalonePreviewFile (const juce::File& file);
+    bool configureStemPlaybackFile (StemTrackState& state, const juce::File& file);
+    void clearStandalonePreviewFile();
+    bool shouldMonitorStems() const;
+    bool isAnyPreviewRunning() const;
+    bool shouldIncludeStemInMonitor (const StemTrackState& state, bool anySolo) const;
+    double getSynchronizedTimelinePositionSeconds() const;
+    juce::AudioSource* getDesiredPreviewAudioSource();
+    void requestPitchPreservedPreviewRate (double rate);
+    void applyPitchPreservedPreviewRate (double rate,
+                                         juce::File previewPlaybackFile,
+                                         std::vector<juce::File> stemPlaybackFiles,
+                                         double timelinePositionSeconds,
+                                         bool resumePlayback);
+    void applyStandalonePreviewGain();
+    std::vector<size_t> collectPitchPreservedStemIndicesForCurrentMonitorSelection() const;
+    bool currentMonitorSelectionNeedsPitchPreservedStems (double rate) const;
+    void rebuildStemMonitorInputs();
+    void syncMonitoringSourceToTrackState();
+    void startStemMonitoring();
+    void stopStemMonitoring();
+    void setAllPreviewPositions (double seconds);
+    double getCurrentPreviewPositionSeconds() const;
+    double getCurrentPreviewLengthSeconds() const;
+    void attachPreviewAudioCallbackIfNeeded();
+    void detachPreviewAudioCallbackIfNeeded();
+    void ensureStandaloneAudioDeviceReady();
+    void openStandaloneAudioSettings();
     void updateRunningTelemetry (const BackendBridge::Status& status);
     juce::String buildRunningSummary (const BackendBridge::Status& status) const;
     static juce::String formatElapsedLabel (double elapsedSeconds);
@@ -38,19 +109,36 @@ private:
 
     juce::Label titleLabel;
     juce::Label subtitleLabel;
+    juce::Label leftPanelTitleLabel;
+    juce::Label centerPanelTitleLabel;
+    juce::Label rightPanelTitleLabel;
     juce::Label inputPathLabel;
     juce::Label outputPathLabel;
+    juce::Label waveformMetaLabel;
+    juce::Label waveformHintLabel;
+    juce::Label stemsTitleLabel;
+    juce::Label stemsHintLabel;
     juce::Label statusLabel;
     juce::Label stepsLabel;
     juce::Label manifestLabel;
     juce::Label monitorLabel;
     juce::Label mvsepInfoLabel;
+    juce::Label settingsPathLabel;
+    juce::Label settingsAudioLabel;
+    juce::Label settingsHintLabel;
     juce::Label summaryTitleLabel;
     juce::Label errorTitleLabel;
     juce::Label historyDetailLabel;
     juce::Label resultDetailLabel;
     juce::Label errorDetailLabel;
+    juce::Label transportStatusLabel;
+    juce::Label transportTimeLabel;
+    juce::Label playbackSpeedLabel;
+    juce::Label masterVolumeLabel;
 
+    juce::TextButton separationTabButton { "Separation" };
+    juce::TextButton historyTabButton { "History" };
+    juce::TextButton settingsTabButton { "Settings" };
     juce::TextButton chooseInputButton { "Choose Song" };
     juce::TextButton chooseOutputButton { "Export Folder" };
     juce::TextButton runButton { "Split To 6 Stems + Lead/Rhythm" };
@@ -66,6 +154,15 @@ private:
     juce::TextButton fasterButton { "Faster" };
     juce::TextButton localButton { "6 Stems Only" };
     juce::TextButton mvsepButton { "6 Stems + Lead/Rhythm" };
+    juce::TextButton previewPlayButton { "Play" };
+    juce::TextButton previewStopButton { "Stop" };
+    juce::TextButton previewLoopButton { "Loop" };
+    juce::TextButton previewReturnButton { "|<" };
+    juce::TextButton speed25Button { "25%" };
+    juce::TextButton speed50Button { "50%" };
+    juce::TextButton speed75Button { "75%" };
+    juce::TextButton speed100Button { "100%" };
+    juce::TextButton audioSettingsButton { "Audio Settings" };
     juce::ComboBox outputFormatBox;
     juce::ComboBox mp3BitrateBox;
     juce::ComboBox processModeBox;
@@ -77,11 +174,22 @@ private:
     juce::ToggleButton exportDebugToggle { "Export debug mid/side files" };
     juce::Slider outputGainSlider;
     juce::ProgressBar progressBar;
+    juce::Viewport stemsViewport;
+    juce::Component stemsViewportContent;
 
     std::unique_ptr<juce::FileChooser> inputChooser;
     std::unique_ptr<juce::FileChooser> outputChooser;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+    WaveformOverview originalWaveformView;
+    juce::OwnedArray<StemLaneView> stemLanes;
+    std::vector<StemTrackState> stemTrackStates;
+    juce::AudioFormatManager previewFormatManager;
+    std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
+    juce::AudioTransportSource previewTransport;
+    juce::MixerAudioSource stemsMixer;
+    RealtimeTimeStretchAudioSource realtimeStretchSource;
+    juce::AudioSourcePlayer previewPlayer;
 
     double progressValue = 0.0;
     BackendBridge::Status cachedStatus;
@@ -91,11 +199,32 @@ private:
     juce::Time runStartedAt;
     juce::String activeRuntimeDevice;
     bool observedRunInProgress = false;
+    bool dragActive = false;
+    bool loopEnabled = false;
+    double loopStartSeconds = 0.0;
+    double loopEndSeconds = 0.0;
+    bool previewAudioCallbackAttached = false;
+    bool stemsMonitoringActive = false;
+    bool previewPlaybackActive = false;
+    double selectedPlaybackRate = 1.0;
+    double requestedPlaybackRate = 1.0;
+    bool previewStretchBusy = false;
+    double masterTimelineSeconds = 0.0;
+    double masterTimelineAnchorSeconds = 0.0;
+    double masterTimelineAnchorTimestampMs = 0.0;
+    EditorTab activeTab = EditorTab::separation;
+    juce::File lastPreviewFile;
+    juce::File loadedManifestFile;
+    juce::Time loadedManifestModified;
 
     juce::Rectangle<int> headerBounds;
+    juce::Rectangle<int> tabBarBounds;
     juce::Rectangle<int> sourcePanelBounds;
     juce::Rectangle<int> statusPanelBounds;
     juce::Rectangle<int> actionPanelBounds;
+    juce::Rectangle<int> waveformBounds;
+    juce::Rectangle<int> stemsBounds;
+    juce::Rectangle<int> progressCardBounds;
     juce::Rectangle<int> summaryCardBounds;
     juce::Rectangle<int> errorCardBounds;
 

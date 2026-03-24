@@ -1,6 +1,6 @@
 # Guitar Stem Split
 
-`Guitar Stem Split` is an offline macOS standalone app project that separates a song into 6 stems with HTDemucs, then runs a second-stage guitar split into `Lead Guitar` and `Rhythm Guitar`. AU/VST3 packaging remains available, but the default development workflow now focuses on the standalone app.
+`Guitar Stem Split` is an offline macOS standalone app that separates a song into 6 stems with HTDemucs, then runs a second-stage guitar split into `Lead Guitar` and `Rhythm Guitar`.
 
 ## What This Project Includes
 
@@ -10,7 +10,7 @@
 - Mid/Side helper module
 - One-click preset logic
 - JUCE standalone app shell
-- optional AU + VST3 packaging
+- Standalone transport with loop preview, stem monitoring, and realtime pitch-preserved speed control
 - macOS build and packaging scripts
 
 ## Important Reality Check
@@ -125,12 +125,6 @@ Build example:
 ./scripts/build_standalone.sh
 ```
 
-The default build now targets the standalone app only. If you also want AU/VST3 artifacts, use:
-
-```bash
-./scripts/build_macos.sh --with-plugins
-```
-
 To keep generated files outside the repo, you can override the default directories:
 
 ```bash
@@ -141,7 +135,7 @@ export GSS_RUNTIME_DIR="$HOME/.cache/guitar-stem-split/runtime"
 
 `zsh ./scripts/run_tests.sh` will automatically use the same `GSS_RUNTIME_DIR` if you set it.
 
-## macOS Deployment And Packaging
+## macOS Deployment
 
 ### 1. Prepare the machine
 
@@ -185,47 +179,26 @@ python3 scripts/bootstrap_models.py \
   --bandsplit-ckpt /absolute/path/to/bandsplit_lead_rhythm.ckpt
 ```
 
-### 4. Build outputs
+### 4. Build output
 
 After a successful build, the standalone artifact is typically under:
 
 - `plugin_build/GuitarStemSplit_artefacts/Standalone/Guitar Stem Split.app`
 
-If you enabled plugin formats with `--with-plugins`, additional artifacts are under:
-
-- `plugin_build/GuitarStemSplit_artefacts/VST3/Guitar Stem Split.vst3`
-- `plugin_build/GuitarStemSplit_artefacts/AU/Guitar Stem Split.component`
-
-### 5. Optional Plugin Install For Logic Pro
-
-If you built with `--with-plugins`, copy the generated plugin bundles:
-
-```bash
-cp -R "plugin_build/GuitarStemSplit_artefacts/AU/Guitar Stem Split.component" ~/Library/Audio/Plug-Ins/Components/
-cp -R "plugin_build/GuitarStemSplit_artefacts/VST3/Guitar Stem Split.vst3" ~/Library/Audio/Plug-Ins/VST3/
-```
-
-Then validate:
-
-```bash
-auval -v aufx Gss1 Open
-```
-
-### 6. Runtime Behavior In The Standalone App
+### 5. Runtime Behavior In The Standalone App
 
 - The standalone app is the primary workflow for iterative development.
 - You choose an input audio file and an export directory in the UI.
+- The standalone transport now supports realtime pitch-preserved playback speed switching at `25%`, `50%`, `75%`, and `100%`.
 - Clicking `Split To 6 Stems + Lead/Rhythm` launches a fully local offline background job.
 - If `MVSEP_API_TOKEN` or `~/.guitar_stem_split/mvsep_api_token.txt` is available, lead/rhythm guitar can be generated through the MVSep cloud API instead of the local fallback splitter.
 - Results are written into the folder you selected, with `manifest.json` describing every exported file.
-
-If you build AU/VST3 formats as well, they share the same backend and resource bundling.
 
 ## Packaging Notes
 
 - Runtime can be fully local, or hybrid local+cloud when you enable the MVSep API guitar stage.
 - You can pre-bundle Python dependencies and model weights into the plugin bundle `Resources/` folder.
-- The plugin shell falls back to the system `python3` if a bundled runtime is not present.
+- The standalone app falls back to the system `python3` if a bundled runtime is not present.
 
 ## Workspace Hygiene
 

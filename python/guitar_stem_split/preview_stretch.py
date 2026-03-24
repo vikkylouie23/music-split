@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import librosa
+import numpy as np
+import soundfile as sf
+
+
+def stretch_audio(input_file: Path, output_file: Path, rate: float) -> None:
+    audio, sample_rate = sf.read(input_file.as_posix(), always_2d=True, dtype="float32")
+    channels_first = np.ascontiguousarray(audio.T, dtype=np.float32)
+
+    try:
+        stretched = librosa.effects.time_stretch(channels_first, rate=rate)
+        output = np.ascontiguousarray(stretched.T, dtype=np.float32)
+    except Exception:
+        stretched_channels: list[np.ndarray] = []
+        for channel in channels_first:
+            stretched_channel = librosa.effects.time_stretch(channel, rate=rate)
+            stretched_channels.append(np.asarray(stretched_channel, dtype=np.float32))
+
+        max_length = max(channel.shape[-1] for channel in stretched_channels)
+        output_channels = np.zeros((len(stretched_channels), max_length), dtype=np.float32)
+
+        for index, channel in enumerate(stretched_channels):
+            output_channels[index, : channel.shape[-1]] = channel
+
+        output = output_channels.T
+
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(output_file.as_posix(), output, sample_rate, subtype="FLOAT")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Render a pitch-preserved stretched preview file.")
+    parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--rate", required=True, type=float)
+    args = parser.parse_args()
+
+    if args.rate <= 0:
+        raise ValueError("rate must be > 0")
+
+    stretch_audio(args.input.resolve(), args.output.resolve(), args.rate)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
