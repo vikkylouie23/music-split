@@ -1,0 +1,284 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+namespace
+{
+constexpr auto bypassId = "bypass";
+constexpr auto outputGainId = "outputGain";
+}
+
+GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
+    : AudioProcessor (BusesProperties().withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      state (*this, nullptr, "PARAMETERS", createParameterLayout())
+{
+}
+
+GuitarStemSplitAudioProcessor::~GuitarStemSplitAudioProcessor() = default;
+
+void GuitarStemSplitAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    juce::ignoreUnused (sampleRate, samplesPerBlock);
+}
+
+void GuitarStemSplitAudioProcessor::releaseResources() {}
+
+bool GuitarStemSplitAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    return layouts.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
+        && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void GuitarStemSplitAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    juce::ignoreUnused (midiMessages);
+    juce::ScopedNoDenormals noDenormals;
+
+    const auto totalInputs = getTotalNumInputChannels();
+    const auto totalOutputs = getTotalNumOutputChannels();
+    for (auto channel = totalInputs; channel < totalOutputs; ++channel)
+        buffer.clear (channel, 0, buffer.getNumSamples());
+
+    const auto bypass = state.getRawParameterValue (bypassId)->load() > 0.5f;
+    if (bypass)
+        return;
+
+    const auto gainDb = state.getRawParameterValue (outputGainId)->load();
+    buffer.applyGain (juce::Decibels::decibelsToGain (gainDb));
+}
+
+juce::AudioProcessorEditor* GuitarStemSplitAudioProcessor::createEditor()
+{
+    return new GuitarStemSplitAudioProcessorEditor (*this);
+}
+
+bool GuitarStemSplitAudioProcessor::hasEditor() const                       { return true; }
+const juce::String GuitarStemSplitAudioProcessor::getName() const           { return JucePlugin_Name; }
+bool GuitarStemSplitAudioProcessor::acceptsMidi() const                     { return false; }
+bool GuitarStemSplitAudioProcessor::producesMidi() const                    { return false; }
+bool GuitarStemSplitAudioProcessor::isMidiEffect() const                    { return false; }
+double GuitarStemSplitAudioProcessor::getTailLengthSeconds() const          { return 0.0; }
+int GuitarStemSplitAudioProcessor::getNumPrograms()                         { return 1; }
+int GuitarStemSplitAudioProcessor::getCurrentProgram()                      { return 0; }
+void GuitarStemSplitAudioProcessor::setCurrentProgram (int index)           { juce::ignoreUnused (index); }
+const juce::String GuitarStemSplitAudioProcessor::getProgramName (int index){ juce::ignoreUnused (index); return {}; }
+void GuitarStemSplitAudioProcessor::changeProgramName (int index, const juce::String& newName)
+{
+    juce::ignoreUnused (index, newName);
+}
+
+void GuitarStemSplitAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto root = state.copyState();
+    root.setProperty ("selectedInputFile", selectedInputFile.getFullPathName(), nullptr);
+    root.setProperty ("selectedOutputDirectory", selectedOutputDirectory.getFullPathName(), nullptr);
+    root.setProperty ("selectedPreset", selectedPreset, nullptr);
+    root.setProperty ("selectedGuitarSplitter", selectedGuitarSplitter, nullptr);
+    root.setProperty ("selectedOutputFormat", selectedOutputFormat, nullptr);
+    root.setProperty ("selectedProcessMode", selectedProcessMode, nullptr);
+    root.setProperty ("selectedMp3BitrateKbps", selectedMp3BitrateKbps, nullptr);
+    root.setProperty ("keepIntermediate", keepIntermediate, nullptr);
+    root.setProperty ("writeManifest", writeManifest, nullptr);
+    root.setProperty ("exportMidSideDebug", exportMidSideDebug, nullptr);
+
+    std::unique_ptr<juce::XmlElement> xml (root.createXml());
+    copyXmlToBinary (*xml, destData);
+}
+
+void GuitarStemSplitAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
+    if (xmlState == nullptr)
+        return;
+
+    if (xmlState->hasTagName (state.state.getType()))
+    {
+        auto restored = juce::ValueTree::fromXml (*xmlState);
+        state.replaceState (restored);
+        selectedInputFile = juce::File (restored.getProperty ("selectedInputFile").toString());
+        selectedOutputDirectory = juce::File (restored.getProperty ("selectedOutputDirectory").toString());
+        selectedPreset = restored.getProperty ("selectedPreset", "ultra-clean").toString();
+        selectedGuitarSplitter = restored.getProperty ("selectedGuitarSplitter", "local").toString();
+        selectedOutputFormat = restored.getProperty ("selectedOutputFormat", "mp3").toString();
+        selectedProcessMode = restored.getProperty ("selectedProcessMode", "full").toString();
+        selectedMp3BitrateKbps = static_cast<int> (restored.getProperty ("selectedMp3BitrateKbps", 192));
+        keepIntermediate = static_cast<bool> (restored.getProperty ("keepIntermediate", false));
+        writeManifest = static_cast<bool> (restored.getProperty ("writeManifest", true));
+        exportMidSideDebug = static_cast<bool> (restored.getProperty ("exportMidSideDebug", false));
+    }
+}
+
+BackendBridge& GuitarStemSplitAudioProcessor::getBackendBridge() noexcept
+{
+    return backendBridge;
+}
+
+juce::AudioProcessorValueTreeState& GuitarStemSplitAudioProcessor::getValueTreeState() noexcept
+{
+    return state;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedInputFile (const juce::File& file)
+{
+    selectedInputFile = file;
+    if (selectedInputFile.existsAsFile())
+        selectedOutputDirectory = defaultOutputDirectoryFor (selectedInputFile);
+}
+
+juce::File GuitarStemSplitAudioProcessor::getSelectedInputFile() const
+{
+    return selectedInputFile;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedOutputDirectory (const juce::File& directory)
+{
+    selectedOutputDirectory = directory;
+}
+
+juce::File GuitarStemSplitAudioProcessor::getSelectedOutputDirectory() const
+{
+    return selectedOutputDirectory;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedPreset (juce::String presetName)
+{
+    selectedPreset = std::move (presetName);
+}
+
+juce::String GuitarStemSplitAudioProcessor::getSelectedPreset() const
+{
+    return selectedPreset;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedGuitarSplitter (juce::String splitterName)
+{
+    selectedGuitarSplitter = std::move (splitterName);
+}
+
+juce::String GuitarStemSplitAudioProcessor::getSelectedGuitarSplitter() const
+{
+    return selectedGuitarSplitter;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedOutputFormat (juce::String formatName)
+{
+    selectedOutputFormat = std::move (formatName);
+}
+
+juce::String GuitarStemSplitAudioProcessor::getSelectedOutputFormat() const
+{
+    return selectedOutputFormat;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedProcessMode (juce::String processMode)
+{
+    selectedProcessMode = std::move (processMode);
+}
+
+juce::String GuitarStemSplitAudioProcessor::getSelectedProcessMode() const
+{
+    return selectedProcessMode;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedMp3Bitrate (int kbps)
+{
+    selectedMp3BitrateKbps = kbps;
+}
+
+int GuitarStemSplitAudioProcessor::getSelectedMp3Bitrate() const
+{
+    return selectedMp3BitrateKbps;
+}
+
+void GuitarStemSplitAudioProcessor::setKeepIntermediate (bool shouldKeep)
+{
+    keepIntermediate = shouldKeep;
+}
+
+bool GuitarStemSplitAudioProcessor::getKeepIntermediate() const
+{
+    return keepIntermediate;
+}
+
+void GuitarStemSplitAudioProcessor::setWriteManifest (bool shouldWrite)
+{
+    writeManifest = shouldWrite;
+}
+
+bool GuitarStemSplitAudioProcessor::getWriteManifest() const
+{
+    return writeManifest;
+}
+
+void GuitarStemSplitAudioProcessor::setExportMidSideDebug (bool shouldExport)
+{
+    exportMidSideDebug = shouldExport;
+}
+
+bool GuitarStemSplitAudioProcessor::getExportMidSideDebug() const
+{
+    return exportMidSideDebug;
+}
+
+bool GuitarStemSplitAudioProcessor::launchCurrentJob()
+{
+    if (! selectedInputFile.existsAsFile())
+        return false;
+
+    auto outputDirectory = selectedOutputDirectory;
+    if (outputDirectory == juce::File())
+        outputDirectory = defaultOutputDirectoryFor (selectedInputFile);
+
+    if (! outputDirectory.isDirectory())
+        outputDirectory.createDirectory();
+
+    if (! outputDirectory.isDirectory())
+        return false;
+
+    selectedOutputDirectory = outputDirectory;
+
+    BackendBridge::Request request;
+    request.inputFile = selectedInputFile;
+    request.outputDirectory = outputDirectory;
+    request.preset = selectedPreset;
+    request.device = "auto";
+    request.outputFormat = selectedOutputFormat;
+    request.guitarSplitter = selectedGuitarSplitter;
+    request.processMode = selectedProcessMode;
+    request.mp3BitrateKbps = selectedMp3BitrateKbps;
+    request.keepIntermediate = keepIntermediate;
+    request.writeManifest = writeManifest;
+    request.exportMidSideDebug = exportMidSideDebug;
+    return backendBridge.start (request);
+}
+
+void GuitarStemSplitAudioProcessor::cancelCurrentJob()
+{
+    backendBridge.cancel();
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout GuitarStemSplitAudioProcessor::createParameterLayout()
+{
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    params.push_back (std::make_unique<juce::AudioParameterBool> (bypassId, "Bypass", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        outputGainId, "Output Gain", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f));
+    return { params.begin(), params.end() };
+}
+
+juce::File GuitarStemSplitAudioProcessor::defaultOutputDirectoryFor (const juce::File& inputFile) const
+{
+    if (! inputFile.existsAsFile())
+        return {};
+
+    auto parent = inputFile.getParentDirectory();
+    if (! parent.isDirectory())
+        return {};
+
+    return parent.getChildFile (inputFile.getFileNameWithoutExtension() + " - Guitar Stem Split");
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new GuitarStemSplitAudioProcessor();
+}

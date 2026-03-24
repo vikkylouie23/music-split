@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "guitar-stem-split"
+version = "0.1.0"
+description = "Offline guitar-focused music source separation backend for the Guitar Stem Split AU/VST3 plugin."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [
+  { name = "OpenAI Codex" }
+]
+dependencies = [
+  "torch>=2.3.0",
+  "torchaudio>=2.3.0",
+  "demucs>=4.0.1",
+  "numpy>=1.26.0",
+  "scipy>=1.12.0",
+  "soundfile>=0.12.1",
+  "librosa>=0.10.2",
+  "tqdm>=4.66.0",
+  "PyYAML>=6.0.1",
+  "requests>=2.32.0",
+  "urllib3<2"
+]
+
+[project.scripts]
+guitar-stem-split = "guitar_stem_split.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "python" }
+
+[tool.setuptools.packages.find]
+where = ["python"]
