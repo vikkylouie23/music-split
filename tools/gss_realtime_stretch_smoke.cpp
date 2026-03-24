@@ -36,8 +36,10 @@ int main()
         }
     };
 
+    renderPass (0.35, &toneA, 16);
     renderPass (0.50, &toneA, 16);
     renderPass (0.75, &toneB, 16);
+    renderPass (0.85, &toneA, 12);
     renderPass (1.00, &toneA, 8);
 
     const auto available = stretch.isAvailable();

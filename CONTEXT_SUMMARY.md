@@ -14,7 +14,7 @@
 - Stem lanes with aligned waveform display plus per-stem `Solo / Mute`
 - Smooth source switching between original preview and monitored stem mix
 - Master volume rotary control for standalone playback
-- Realtime pitch-preserved playback speed control at `25% / 50% / 75% / 100%`
+- Realtime pitch-preserved playback speed control at `35% / 50% / 75% / 85% / 100%`
 
 ## Key Architecture
 

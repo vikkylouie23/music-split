@@ -8,8 +8,33 @@
 
 namespace
 {
-constexpr int maxRealtimeFeedIterations = 8;
+constexpr int maxRealtimeFeedIterations = 12;
 constexpr float silenceThreshold = 1.0e-6f;
+
+struct StretchTuning
+{
+    int sequenceMs;
+    int seekWindowMs;
+    int overlapMs;
+    int aaFilterLength;
+};
+
+StretchTuning getStretchTuningForRate (double rate)
+{
+    if (rate <= 0.30)
+        return { 128, 18, 18, 64 };
+
+    if (rate <= 0.55)
+        return { 122, 16, 18, 64 };
+
+    if (rate <= 0.80)
+        return { 88, 16, 12, 48 };
+
+    if (rate <= 0.90)
+        return { 64, 14, 10, 40 };
+
+    return { 0, 0, 8, 32 };
+}
 }
 
 struct RealtimeTimeStretchAudioSource::Impl
@@ -43,13 +68,12 @@ struct RealtimeTimeStretchAudioSource::Impl
 
     void setRate (double newRate)
     {
-        targetRate.store (juce::jlimit (0.25, 1.0, newRate));
+        targetRate.store (juce::jlimit (0.35, 1.0, newRate));
 
         const juce::ScopedLock sl (stateLock);
         if (prepared)
         {
-            soundTouch.setTempo (targetRate.load());
-            soundTouch.setPitch (1.0);
+            applySoundTouchSettings();
         }
         reset();
     }
@@ -66,8 +90,7 @@ struct RealtimeTimeStretchAudioSource::Impl
             return;
 
         soundTouch.clear();
-        soundTouch.setTempo (targetRate.load());
-        soundTouch.setPitch (1.0);
+        applySoundTouchSettings();
     }
 
     bool isAvailable() const noexcept
@@ -98,10 +121,7 @@ struct RealtimeTimeStretchAudioSource::Impl
             soundTouch.clear();
             soundTouch.setChannels (2);
             soundTouch.setSampleRate ((uint) juce::roundToInt (sampleRate));
-            soundTouch.setTempo (targetRate.load());
-            soundTouch.setPitch (1.0);
-            soundTouch.setSetting (SETTING_USE_QUICKSEEK, 0);
-            soundTouch.setSetting (SETTING_USE_AA_FILTER, 1);
+            applySoundTouchSettings();
             prepared = true;
             lastError.clear();
         }
@@ -241,6 +261,29 @@ struct RealtimeTimeStretchAudioSource::Impl
             if (right != nullptr)
                 right[frame] = interleavedOutput[index + 1u];
         }
+    }
+
+    void applySoundTouchSettings()
+    {
+        const auto rate = targetRate.load();
+        const auto tuning = getStretchTuningForRate (rate);
+
+        soundTouch.setTempo (rate);
+        soundTouch.setPitch (1.0);
+        soundTouch.setSetting (SETTING_USE_QUICKSEEK, 0);
+        soundTouch.setSetting (SETTING_USE_AA_FILTER, 1);
+        soundTouch.setSetting (SETTING_AA_FILTER_LENGTH, tuning.aaFilterLength);
+        soundTouch.setSetting (SETTING_OVERLAP_MS, tuning.overlapMs);
+
+        if (tuning.sequenceMs > 0)
+            soundTouch.setSetting (SETTING_SEQUENCE_MS, tuning.sequenceMs);
+        else
+            soundTouch.setSetting (SETTING_SEQUENCE_MS, 0);
+
+        if (tuning.seekWindowMs > 0)
+            soundTouch.setSetting (SETTING_SEEKWINDOW_MS, tuning.seekWindowMs);
+        else
+            soundTouch.setSetting (SETTING_SEEKWINDOW_MS, 0);
     }
 
     juce::AudioSource& previewSource;

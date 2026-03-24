@@ -310,9 +310,10 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleButton (previewStopButton, Theme::panelAlt(), Theme::text());
     styleButton (previewLoopButton, Theme::panelAlt(), Theme::text());
     styleButton (previewReturnButton, Theme::panelAlt(), Theme::text());
-    styleButton (speed25Button, Theme::panelAlt(), Theme::textMuted());
+    styleButton (speed35Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed50Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed75Button, Theme::panelAlt(), Theme::textMuted());
+    styleButton (speed85Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed100Button, Theme::accentSoft(), juce::Colours::black);
 
     separationTabButton.onClick = [this] { setActiveTab (EditorTab::separation); };
@@ -323,7 +324,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
                           &openLogButton, &openHistoryOutputButton, &openHistoryLogButton, &openHistoryManifestButton,
                           &refreshMvsepButton, &audioSettingsButton, &ultraButton, &balancedButton, &fasterButton, &localButton, &mvsepButton,
                           &previewPlayButton, &previewStopButton, &previewLoopButton, &previewReturnButton,
-                          &speed25Button, &speed50Button, &speed75Button, &speed100Button })
+                          &speed35Button, &speed50Button, &speed75Button, &speed85Button, &speed100Button })
         addAndMakeVisible (*button);
 
     for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox })
@@ -460,9 +461,10 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
         refreshPreviewState();
     };
-    speed25Button.onClick = [this] { requestPitchPreservedPreviewRate (0.25); };
+    speed35Button.onClick = [this] { requestPitchPreservedPreviewRate (0.35); };
     speed50Button.onClick = [this] { requestPitchPreservedPreviewRate (0.50); };
     speed75Button.onClick = [this] { requestPitchPreservedPreviewRate (0.75); };
+    speed85Button.onClick = [this] { requestPitchPreservedPreviewRate (0.85); };
     speed100Button.onClick = [this] { requestPitchPreservedPreviewRate (1.0); };
     runButton.onClick = [this]
     {
@@ -760,13 +762,15 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     playbackSpeedLabel.setBounds (action.removeFromTop (16));
     action.removeFromTop (6);
     auto speedRow = action.removeFromTop (30);
-    speed25Button.setBounds (speedRow.removeFromLeft (72));
+    speed35Button.setBounds (speedRow.removeFromLeft (64));
     speedRow.removeFromLeft (8);
-    speed50Button.setBounds (speedRow.removeFromLeft (72));
+    speed50Button.setBounds (speedRow.removeFromLeft (64));
     speedRow.removeFromLeft (8);
-    speed75Button.setBounds (speedRow.removeFromLeft (72));
+    speed75Button.setBounds (speedRow.removeFromLeft (64));
     speedRow.removeFromLeft (8);
-    speed100Button.setBounds (speedRow.removeFromLeft (72));
+    speed85Button.setBounds (speedRow.removeFromLeft (64));
+    speedRow.removeFromLeft (8);
+    speed100Button.setBounds (speedRow.removeFromLeft (68));
 
     action.removeFromTop (8);
     auto buttonRow = action.removeFromTop (38);
@@ -1010,9 +1014,10 @@ void GuitarStemSplitAudioProcessorEditor::refreshVisibleSections()
                                         static_cast<juce::Component*> (&transportStatusLabel),
                                         static_cast<juce::Component*> (&transportTimeLabel),
                                         static_cast<juce::Component*> (&playbackSpeedLabel),
-                                        static_cast<juce::Component*> (&speed25Button),
+                                        static_cast<juce::Component*> (&speed35Button),
                                         static_cast<juce::Component*> (&speed50Button),
                                         static_cast<juce::Component*> (&speed75Button),
+                                        static_cast<juce::Component*> (&speed85Button),
                                         static_cast<juce::Component*> (&speed100Button),
                                         static_cast<juce::Component*> (&masterVolumeLabel),
                                         static_cast<juce::Component*> (&outputGainSlider),
@@ -1170,9 +1175,10 @@ void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
         button.setEnabled (! previewStretchBusy);
     };
 
-    applyStyle (speed25Button, 0.25);
+    applyStyle (speed35Button, 0.35);
     applyStyle (speed50Button, 0.50);
     applyStyle (speed75Button, 0.75);
+    applyStyle (speed85Button, 0.85);
     applyStyle (speed100Button, 1.0);
 }
 
@@ -1408,7 +1414,7 @@ juce::AudioSource* GuitarStemSplitAudioProcessorEditor::getDesiredPreviewAudioSo
 
 void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (double rate)
 {
-    const auto clampedRate = juce::jlimit (0.25, 1.0, rate);
+    const auto clampedRate = juce::jlimit (0.35, 1.0, rate);
     const auto currentPosition = getSynchronizedTimelinePositionSeconds();
 
     if (! realtimeStretchSource.isAvailable())

@@ -189,7 +189,7 @@ After a successful build, the standalone artifact is typically under:
 
 - The standalone app is the primary workflow for iterative development.
 - You choose an input audio file and an export directory in the UI.
-- The standalone transport now supports realtime pitch-preserved playback speed switching at `25%`, `50%`, `75%`, and `100%`.
+- The standalone transport now supports realtime pitch-preserved playback speed switching at `35%`, `50%`, `75%`, `85%`, and `100%`.
 - Clicking `Split To 6 Stems + Lead/Rhythm` launches a fully local offline background job.
 - If `MVSEP_API_TOKEN` or `~/.guitar_stem_split/mvsep_api_token.txt` is available, lead/rhythm guitar can be generated through the MVSep cloud API instead of the local fallback splitter.
 - Results are written into the folder you selected, with `manifest.json` describing every exported file.

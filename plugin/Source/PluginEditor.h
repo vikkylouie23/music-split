@@ -158,9 +158,10 @@ private:
     juce::TextButton previewStopButton { "Stop" };
     juce::TextButton previewLoopButton { "Loop" };
     juce::TextButton previewReturnButton { "|<" };
-    juce::TextButton speed25Button { "25%" };
+    juce::TextButton speed35Button { "35%" };
     juce::TextButton speed50Button { "50%" };
     juce::TextButton speed75Button { "75%" };
+    juce::TextButton speed85Button { "85%" };
     juce::TextButton speed100Button { "100%" };
     juce::TextButton audioSettingsButton { "Audio Settings" };
     juce::ComboBox outputFormatBox;
