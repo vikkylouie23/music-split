@@ -8,6 +8,7 @@ class StemLaneView final : public juce::Component
 {
 public:
     StemLaneView();
+    ~StemLaneView() override;
 
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -28,6 +29,7 @@ private:
     juce::Label stemFileLabel;
     juce::TextButton soloButton { "S" };
     juce::TextButton muteButton { "M" };
+    std::unique_ptr<juce::Component> dragHandle;
     WaveformOverview waveformView;
     juce::File currentStemFile;
     juce::String stemName;

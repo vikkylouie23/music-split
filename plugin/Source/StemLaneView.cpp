@@ -3,6 +3,76 @@
 
 namespace
 {
+class FileDragHandle final : public juce::Component
+{
+public:
+    void setFile (const juce::File& file)
+    {
+        dragFile = file;
+        setVisible (dragFile.existsAsFile());
+        repaint();
+    }
+
+    void clear()
+    {
+        dragFile = juce::File();
+        dragStarted = false;
+        setVisible (false);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (Theme::panel().brighter (isMouseOver() ? 0.10f : 0.04f));
+        g.fillRoundedRectangle (bounds, 7.0f);
+        g.setColour (Theme::accent().withAlpha (dragFile.existsAsFile() ? 0.42f : 0.12f));
+        g.drawRoundedRectangle (bounds, 7.0f, 1.0f);
+
+        juce::Path icon;
+        auto iconArea = bounds.reduced (7.0f);
+        icon.startNewSubPath (iconArea.getX(), iconArea.getCentreY());
+        icon.lineTo (iconArea.getRight() - 5.0f, iconArea.getCentreY());
+        icon.lineTo (iconArea.getRight() - 9.0f, iconArea.getCentreY() - 4.0f);
+        icon.startNewSubPath (iconArea.getRight() - 5.0f, iconArea.getCentreY());
+        icon.lineTo (iconArea.getRight() - 9.0f, iconArea.getCentreY() + 4.0f);
+        icon.startNewSubPath (iconArea.getX() + 2.0f, iconArea.getBottom() - 2.0f);
+        icon.lineTo (iconArea.getX() + 2.0f, iconArea.getY() + 2.0f);
+        icon.lineTo (iconArea.getX() + 8.0f, iconArea.getY() + 2.0f);
+
+        g.setColour (Theme::accentSoft().withAlpha (dragFile.existsAsFile() ? 0.95f : 0.25f));
+        g.strokePath (icon, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        dragStarted = false;
+        juce::ignoreUnused (event);
+    }
+
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        if (dragStarted || ! dragFile.existsAsFile())
+            return;
+
+        if (event.getDistanceFromDragStart() < 4)
+            return;
+
+        dragStarted = juce::DragAndDropContainer::performExternalDragDropOfFiles (
+            { dragFile.getFullPathName() },
+            false,
+            this);
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        dragStarted = false;
+    }
+
+private:
+    juce::File dragFile;
+    bool dragStarted = false;
+};
+
 void styleLaneLabel (juce::Label& label, float size, juce::Colour colour, juce::Justification justification)
 {
     label.setFont (Theme::bodyFont (size));
@@ -27,6 +97,7 @@ StemLaneView::StemLaneView()
 
     stemNameLabel.setText ("Stem", juce::dontSendNotification);
     stemFileLabel.setText ("No file loaded", juce::dontSendNotification);
+    dragHandle = std::make_unique<FileDragHandle>();
     waveformView.setWaveformAppearance (Theme::accent(), 0.82f, 0.88f);
     waveformView.setShowContainerChrome (false);
     waveformView.setPlayheadGlowEnabled (false);
@@ -35,6 +106,7 @@ StemLaneView::StemLaneView()
     addAndMakeVisible (stemFileLabel);
     addAndMakeVisible (soloButton);
     addAndMakeVisible (muteButton);
+    addAndMakeVisible (*dragHandle);
     addAndMakeVisible (waveformView);
 
     soloButton.onClick = [this]
@@ -57,10 +129,12 @@ StemLaneView::StemLaneView()
     refreshButtonAppearance();
 }
 
+StemLaneView::~StemLaneView() = default;
+
 void StemLaneView::resized()
 {
     auto bounds = getLocalBounds().reduced (12, 10);
-    auto leftColumn = bounds.removeFromLeft (210);
+    auto leftColumn = bounds.removeFromLeft (228);
     stemNameLabel.setBounds (leftColumn.removeFromTop (18));
     leftColumn.removeFromTop (4);
     stemFileLabel.setBounds (leftColumn.removeFromTop (16));
@@ -69,6 +143,8 @@ void StemLaneView::resized()
     soloButton.setBounds (buttonRow.removeFromLeft (34));
     buttonRow.removeFromLeft (8);
     muteButton.setBounds (buttonRow.removeFromLeft (34));
+    buttonRow.removeFromLeft (10);
+    dragHandle->setBounds (buttonRow.removeFromLeft (30));
     waveformView.setBounds (bounds);
 }
 
@@ -104,6 +180,7 @@ void StemLaneView::setStemFile (const juce::File& file)
 
     currentStemFile = file;
     stemFileLabel.setText (file.getFileName(), juce::dontSendNotification);
+    static_cast<FileDragHandle&> (*dragHandle).setFile (file);
     waveformView.setFile (file);
 }
 
@@ -118,6 +195,7 @@ void StemLaneView::clearStem()
     soloButton.setToggleState (false, juce::dontSendNotification);
     muteButton.setToggleState (false, juce::dontSendNotification);
     refreshButtonAppearance();
+    static_cast<FileDragHandle&> (*dragHandle).clear();
     waveformView.clear();
 }
 

@@ -9,6 +9,7 @@
 - Kept the older Python preview-stretch path as a fallback safety path instead of the main playback path.
 - Slimmed the vendored `SoundTouch` payload to only the files needed for this repo and documented the import in `third_party/soundtouch/VENDORED.md`.
 - Added local smoke tests for standalone preview playback and realtime stretch playback.
+- Added per-stem external file dragging from the standalone app into Finder / Logic-style destinations.
 
 ## standalone-baseline-2026-03-24
 

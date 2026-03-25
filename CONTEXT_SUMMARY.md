@@ -12,6 +12,7 @@
 - Drag-and-drop source import with original waveform rendering
 - Standalone preview transport with seek, stop-at-cursor, return-to-start, and loop region playback
 - Stem lanes with aligned waveform display plus per-stem `Solo / Mute`
+- Stem lanes can drag finished stem files directly out to Finder / Logic
 - Smooth source switching between original preview and monitored stem mix
 - Master volume rotary control for standalone playback
 - Realtime pitch-preserved playback speed control at `35% / 50% / 75% / 85% / 100%`
