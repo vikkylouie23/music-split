@@ -739,7 +739,7 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     action.removeFromTop (10);
     runButton.setBounds (action.removeFromTop (56));
     action.removeFromTop (8);
-    progressCardBounds = action.removeFromTop (116);
+    progressCardBounds = action.removeFromTop (128);
     auto progress = progressCardBounds.reduced (14, 12);
     statusLabel.setBounds (progress.removeFromTop (28));
     progress.removeFromTop (6);
@@ -762,8 +762,8 @@ void GuitarStemSplitAudioProcessorEditor::resized()
 
     action.removeFromTop (8);
     auto lowerArea = action;
-    auto rightColumn = lowerArea.removeFromRight (190);
-    lowerArea.removeFromRight (14);
+    auto rightColumn = lowerArea.removeFromRight (212);
+    lowerArea.removeFromRight (18);
 
     playbackSpeedLabel.setBounds (lowerArea.removeFromTop (16));
     lowerArea.removeFromTop (6);
@@ -786,10 +786,11 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     buttonRow.removeFromLeft (10);
     openLogButton.setBounds (buttonRow.removeFromLeft (120));
 
-    rightColumn.removeFromTop (4);
+    rightColumn.removeFromTop (6);
     masterVolumeLabel.setBounds (rightColumn.removeFromTop (18));
-    rightColumn.removeFromTop (8);
-    outputGainSlider.setBounds (rightColumn.removeFromTop (114).withSizeKeepingCentre (106, 106));
+    rightColumn.removeFromTop (4);
+    auto knobZone = rightColumn.removeFromTop (118);
+    outputGainSlider.setBounds (knobZone.withSizeKeepingCentre (102, 102).translated (0, -10));
 
     summaryCardBounds = {};
     errorCardBounds = {};
