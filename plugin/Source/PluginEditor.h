@@ -4,6 +4,8 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <set>
+
 #include "PluginProcessor.h"
 #include "RealtimeTimeStretchAudioSource.h"
 #include "StemLaneView.h"
@@ -25,6 +27,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
     void fileDragExit (const juce::StringArray& files) override;
@@ -72,11 +75,17 @@ private:
     void refreshTransportButtons();
     void refreshSpeedButtons();
     void refreshStemLanes();
+    void refreshStemSelectionVisuals();
     void loadStemLanesFromManifest (const juce::File& manifestFile);
     void importAudioFile (const juce::File& file);
     bool loadStandalonePreviewFile (const juce::File& file);
     bool configureStemPlaybackFile (StemTrackState& state, const juce::File& file);
     void clearStandalonePreviewFile();
+    void handleStemLaneSelectionRequest (int laneIndex, juce::ModifierKeys modifiers);
+    std::vector<int> getGroupedStemLaneIndices (int triggerLaneIndex) const;
+    void applyGroupedStemSoloState (int triggerLaneIndex, bool shouldSolo);
+    void applyGroupedStemMuteState (int triggerLaneIndex, bool shouldMute);
+    void beginGroupedStemDrag (int triggerLaneIndex);
     bool shouldMonitorStems() const;
     bool isAnyPreviewRunning() const;
     bool shouldIncludeStemInMonitor (const StemTrackState& state, bool anySolo) const;
@@ -219,6 +228,8 @@ private:
     juce::File lastPreviewFile;
     juce::File loadedManifestFile;
     juce::Time loadedManifestModified;
+    std::set<int> selectedStemLaneIndices;
+    int stemSelectionAnchorIndex = -1;
 
     juce::Rectangle<int> headerBounds;
     juce::Rectangle<int> tabBarBounds;

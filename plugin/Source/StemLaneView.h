@@ -10,6 +10,7 @@ public:
     StemLaneView();
     ~StemLaneView() override;
 
+    void mouseDown (const juce::MouseEvent&) override;
     void resized() override;
     void paint (juce::Graphics&) override;
 
@@ -19,10 +20,14 @@ public:
     void setPlayheadSeconds (double seconds, double durationSeconds);
     void setSoloState (bool shouldSolo);
     void setMuteState (bool shouldMute);
+    void setSelectedState (bool shouldSelect);
+    bool isSelected() const noexcept;
     const juce::String& getStemName() const noexcept;
 
+    std::function<void(const juce::ModifierKeys&)> onSelectionRequested;
     std::function<void(bool)> onSoloChanged;
     std::function<void(bool)> onMuteChanged;
+    std::function<void()> onDragRequested;
 
 private:
     juce::Label stemNameLabel;
@@ -35,6 +40,7 @@ private:
     juce::String stemName;
     bool soloed = false;
     bool muted = false;
+    bool selected = false;
 
     void refreshButtonAppearance();
 

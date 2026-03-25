@@ -6,6 +6,8 @@ namespace
 class FileDragHandle final : public juce::Component
 {
 public:
+    std::function<void()> onDragRequested;
+
     void setFile (const juce::File& file)
     {
         dragFile = file;
@@ -57,10 +59,10 @@ public:
         if (event.getDistanceFromDragStart() < 4)
             return;
 
-        dragStarted = juce::DragAndDropContainer::performExternalDragDropOfFiles (
-            { dragFile.getFullPathName() },
-            false,
-            this);
+        dragStarted = true;
+
+        if (onDragRequested != nullptr)
+            onDragRequested();
     }
 
     void mouseUp (const juce::MouseEvent&) override
@@ -98,9 +100,12 @@ StemLaneView::StemLaneView()
     stemNameLabel.setText ("Stem", juce::dontSendNotification);
     stemFileLabel.setText ("No file loaded", juce::dontSendNotification);
     dragHandle = std::make_unique<FileDragHandle>();
+    stemNameLabel.setInterceptsMouseClicks (false, false);
+    stemFileLabel.setInterceptsMouseClicks (false, false);
     waveformView.setWaveformAppearance (Theme::accent(), 0.82f, 0.88f);
     waveformView.setShowContainerChrome (false);
     waveformView.setPlayheadGlowEnabled (false);
+    waveformView.setInterceptsMouseClicks (false, false);
 
     addAndMakeVisible (stemNameLabel);
     addAndMakeVisible (stemFileLabel);
@@ -127,6 +132,12 @@ StemLaneView::StemLaneView()
     soloButton.setClickingTogglesState (true);
     muteButton.setClickingTogglesState (true);
     refreshButtonAppearance();
+
+    static_cast<FileDragHandle&> (*dragHandle).onDragRequested = [this]
+    {
+        if (onDragRequested != nullptr)
+            onDragRequested();
+    };
 }
 
 StemLaneView::~StemLaneView() = default;
@@ -151,12 +162,24 @@ void StemLaneView::resized()
 void StemLaneView::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    g.setColour (Theme::panelAlt());
+    g.setColour (selected ? Theme::panelAlt().brighter (0.08f) : Theme::panelAlt());
     g.fillRect (bounds);
-    g.setColour (juce::Colours::white.withAlpha (0.04f));
+    g.setColour (selected ? Theme::accent().withAlpha (0.18f) : juce::Colours::white.withAlpha (0.04f));
     g.drawLine (bounds.getX() + 198.0f, bounds.getY() + 10.0f, bounds.getX() + 198.0f, bounds.getBottom() - 10.0f, 1.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.03f));
+    g.setColour (selected ? Theme::accentSoft().withAlpha (0.46f) : juce::Colours::white.withAlpha (0.03f));
     g.drawRect (bounds.toNearestInt(), 1);
+
+    if (selected)
+    {
+        g.setColour (Theme::accent().withAlpha (0.12f));
+        g.fillRect (juce::Rectangle<float> (bounds.getX(), bounds.getY(), 3.0f, bounds.getHeight()));
+    }
+}
+
+void StemLaneView::mouseDown (const juce::MouseEvent& event)
+{
+    if (onSelectionRequested != nullptr)
+        onSelectionRequested (event.mods);
 }
 
 void StemLaneView::setStemName (juce::String newName)
@@ -216,6 +239,20 @@ void StemLaneView::setMuteState (bool shouldMute)
     muted = shouldMute;
     muteButton.setToggleState (muted, juce::dontSendNotification);
     refreshButtonAppearance();
+}
+
+void StemLaneView::setSelectedState (bool shouldSelect)
+{
+    if (selected == shouldSelect)
+        return;
+
+    selected = shouldSelect;
+    repaint();
+}
+
+bool StemLaneView::isSelected() const noexcept
+{
+    return selected;
 }
 
 const juce::String& StemLaneView::getStemName() const noexcept

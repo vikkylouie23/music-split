@@ -165,6 +165,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
       realtimeStretchSource (previewTransport, stemsMixer)
 {
     setLookAndFeel (&lookAndFeel);
+    setWantsKeyboardFocus (true);
     previewFormatManager.registerBasicFormats();
     setSize (1400, 1120);
 
@@ -270,23 +271,23 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         lane->setVisible (false);
         stemsViewportContent.addAndMakeVisible (lane);
         const auto laneIndex = i;
+        lane->onSelectionRequested = [this, laneIndex] (juce::ModifierKeys modifiers)
+        {
+            handleStemLaneSelectionRequest (laneIndex, modifiers);
+        };
         lane->onSoloChanged = [this, laneIndex] (bool soloed)
         {
             if (laneIndex < (int) stemTrackStates.size())
-            {
-                stemTrackStates[(size_t) laneIndex].soloed = soloed;
-                rebuildStemMonitorInputs();
-                syncMonitoringSourceToTrackState();
-            }
+                applyGroupedStemSoloState (laneIndex, soloed);
         };
         lane->onMuteChanged = [this, laneIndex] (bool muted)
         {
             if (laneIndex < (int) stemTrackStates.size())
-            {
-                stemTrackStates[(size_t) laneIndex].muted = muted;
-                rebuildStemMonitorInputs();
-                syncMonitoringSourceToTrackState();
-            }
+                applyGroupedStemMuteState (laneIndex, muted);
+        };
+        lane->onDragRequested = [this, laneIndex]
+        {
+            beginGroupedStemDrag (laneIndex);
         };
     }
 
@@ -614,6 +615,17 @@ GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
     clearStandalonePreviewFile();
     detachPreviewAudioCallbackIfNeeded();
     setLookAndFeel (nullptr);
+}
+
+bool GuitarStemSplitAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::spaceKey)
+    {
+        previewPlayButton.triggerClick();
+        return true;
+    }
+
+    return juce::AudioProcessorEditor::keyPressed (key);
 }
 
 void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
@@ -1212,6 +1224,126 @@ void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
     stemsViewportContent.setSize (contentWidth, juce::jmax (stemsBounds.getHeight(), y));
 }
 
+void GuitarStemSplitAudioProcessorEditor::refreshStemSelectionVisuals()
+{
+    for (int laneIndex = 0; laneIndex < stemLanes.size(); ++laneIndex)
+    {
+        if (auto* lane = stemLanes[laneIndex])
+            lane->setSelectedState (selectedStemLaneIndices.count (laneIndex) != 0);
+    }
+}
+
+void GuitarStemSplitAudioProcessorEditor::handleStemLaneSelectionRequest (int laneIndex, juce::ModifierKeys modifiers)
+{
+    if (laneIndex < 0 || laneIndex >= (int) stemTrackStates.size())
+        return;
+
+    if (modifiers.isShiftDown() && stemSelectionAnchorIndex >= 0 && stemSelectionAnchorIndex < (int) stemTrackStates.size())
+    {
+        selectedStemLaneIndices.clear();
+        const auto start = juce::jmin (stemSelectionAnchorIndex, laneIndex);
+        const auto end = juce::jmax (stemSelectionAnchorIndex, laneIndex);
+
+        for (int index = start; index <= end; ++index)
+            selectedStemLaneIndices.insert (index);
+    }
+    else if (modifiers.isCommandDown())
+    {
+        if (selectedStemLaneIndices.count (laneIndex) != 0)
+            selectedStemLaneIndices.erase (laneIndex);
+        else
+            selectedStemLaneIndices.insert (laneIndex);
+
+        stemSelectionAnchorIndex = laneIndex;
+    }
+    else
+    {
+        selectedStemLaneIndices.clear();
+        selectedStemLaneIndices.insert (laneIndex);
+        stemSelectionAnchorIndex = laneIndex;
+    }
+
+    if (selectedStemLaneIndices.empty())
+        stemSelectionAnchorIndex = -1;
+
+    refreshStemSelectionVisuals();
+}
+
+std::vector<int> GuitarStemSplitAudioProcessorEditor::getGroupedStemLaneIndices (int triggerLaneIndex) const
+{
+    std::vector<int> indices;
+
+    if (selectedStemLaneIndices.count (triggerLaneIndex) != 0 && selectedStemLaneIndices.size() > 1)
+    {
+        for (const auto index : selectedStemLaneIndices)
+            if (index >= 0 && index < (int) stemTrackStates.size())
+                indices.push_back (index);
+    }
+    else if (triggerLaneIndex >= 0 && triggerLaneIndex < (int) stemTrackStates.size())
+    {
+        indices.push_back (triggerLaneIndex);
+    }
+
+    return indices;
+}
+
+void GuitarStemSplitAudioProcessorEditor::applyGroupedStemSoloState (int triggerLaneIndex, bool shouldSolo)
+{
+    const auto indices = getGroupedStemLaneIndices (triggerLaneIndex);
+
+    for (const auto index : indices)
+    {
+        stemTrackStates[(size_t) index].soloed = shouldSolo;
+        if (auto* lane = stemLanes[index])
+            lane->setSoloState (shouldSolo);
+    }
+
+    rebuildStemMonitorInputs();
+    syncMonitoringSourceToTrackState();
+}
+
+void GuitarStemSplitAudioProcessorEditor::applyGroupedStemMuteState (int triggerLaneIndex, bool shouldMute)
+{
+    const auto indices = getGroupedStemLaneIndices (triggerLaneIndex);
+
+    for (const auto index : indices)
+    {
+        stemTrackStates[(size_t) index].muted = shouldMute;
+        if (auto* lane = stemLanes[index])
+            lane->setMuteState (shouldMute);
+    }
+
+    rebuildStemMonitorInputs();
+    syncMonitoringSourceToTrackState();
+}
+
+void GuitarStemSplitAudioProcessorEditor::beginGroupedStemDrag (int triggerLaneIndex)
+{
+    if (triggerLaneIndex < 0 || triggerLaneIndex >= (int) stemTrackStates.size())
+        return;
+
+    if (selectedStemLaneIndices.count (triggerLaneIndex) == 0)
+    {
+        selectedStemLaneIndices.clear();
+        selectedStemLaneIndices.insert (triggerLaneIndex);
+        stemSelectionAnchorIndex = triggerLaneIndex;
+        refreshStemSelectionVisuals();
+    }
+
+    juce::StringArray files;
+    for (const auto index : getGroupedStemLaneIndices (triggerLaneIndex))
+    {
+        const auto& file = stemTrackStates[(size_t) index].file;
+        if (file.existsAsFile())
+            files.add (file.getFullPathName());
+    }
+
+    if (files.isEmpty())
+        return;
+
+    juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this);
+}
+
 void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce::File& manifestFile)
 {
     const auto modified = manifestFile.getLastModificationTime();
@@ -1231,6 +1363,8 @@ void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce:
     loadedManifestFile = manifestFile;
     loadedManifestModified = modified;
     stemTrackStates.clear();
+    selectedStemLaneIndices.clear();
+    stemSelectionAnchorIndex = -1;
     stemsMixer.removeAllInputs();
 
     int laneIndex = 0;
@@ -1279,6 +1413,7 @@ void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce:
     );
 
     refreshStemLanes();
+    refreshStemSelectionVisuals();
     rebuildStemMonitorInputs();
 }
 
@@ -1296,12 +1431,15 @@ void GuitarStemSplitAudioProcessorEditor::importAudioFile (const juce::File& fil
     loopEndSeconds = 0.0;
     loadedManifestFile = juce::File();
     loadedManifestModified = juce::Time();
+    selectedStemLaneIndices.clear();
+    stemSelectionAnchorIndex = -1;
     for (auto* lane : stemLanes)
     {
         lane->setVisible (false);
         lane->clearStem();
     }
     stemTrackStates.clear();
+    refreshStemSelectionVisuals();
     stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
     statusLabel.setText ("Source ready. Original waveform prepared for preview and seeking.", juce::dontSendNotification);
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
