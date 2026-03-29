@@ -2189,6 +2189,29 @@ void GuitarStemSplitAudioProcessorEditor::updateHistoryDetail()
         return;
     }
 
+    juce::String exportPreview;
+    if (auto* recordsArray = object->getProperty ("export_records").getArray())
+    {
+        const auto previewCount = juce::jmin (3, recordsArray->size());
+        for (int index = 0; index < previewCount; ++index)
+        {
+            if (auto* recordObject = recordsArray->getReference (index).getDynamicObject())
+            {
+                exportPreview << "\n- "
+                              << recordObject->getProperty ("name").toString()
+                              << " ("
+                              << recordObject->getProperty ("category").toString()
+                              << ")";
+            }
+        }
+
+        if ((int) recordsArray->size() > previewCount)
+            exportPreview << "\n- +" << juce::String ((int) recordsArray->size() - previewCount) << " more exports";
+    }
+
+    const auto inputMd5 = object->getProperty ("input_md5").toString();
+    const auto splitHash = object->getProperty ("guitar_split_hash").toString();
+
     historyDetailLabel.setText (
         "Input: " + juce::File (object->getProperty ("input_file").toString()).getFileName() + "\n"
         "Mode: " + object->getProperty ("process_mode").toString()
@@ -2197,8 +2220,14 @@ void GuitarStemSplitAudioProcessorEditor::updateHistoryDetail()
         + " | MP3: " + object->getProperty ("mp3_bitrate_kbps").toString() + "kbps\n"
         "Success: " + object->getProperty ("success").toString()
         + " | Created: " + juce::Time ((juce::int64) ((double) object->getProperty ("created_at") * 1000.0)).toString (true, true, true, true) + "\n"
+        "MD5: " + (inputMd5.isNotEmpty() ? inputMd5 : "not recorded") + "\n"
+        "Exports: " + object->getProperty ("export_count").toString()
+        + " | Stems: " + object->getProperty ("stem_count").toString()
+        + " | Guitar Detail: " + object->getProperty ("guitar_detail_count").toString()
+        + (splitHash.isNotEmpty() ? " | Hash: " + splitHash : "") + "\n"
         "Output: " + object->getProperty ("output_dir").toString() + "\n"
-        "Summary: " + object->getProperty ("summary").toString(),
+        "Summary: " + object->getProperty ("summary").toString()
+        + (exportPreview.isNotEmpty() ? "\nRecent Exports:" + exportPreview : ""),
         juce::dontSendNotification
     );
 }

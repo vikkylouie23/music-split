@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import uuid
@@ -68,3 +69,44 @@ def append_history_entry(entry: dict[str, Any], max_entries: int = 30) -> None:
     )
     current = current[:max_entries]
     target.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def compute_file_md5(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.md5()
+
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            digest.update(chunk)
+
+    return digest.hexdigest()
+
+
+def summarize_manifest_exports(manifest: dict[str, Any]) -> dict[str, Any]:
+    stems = manifest.get("stems", {}) if isinstance(manifest, dict) else {}
+    guitar_detail = manifest.get("guitar_detail", {}) if isinstance(manifest, dict) else {}
+
+    export_records: list[dict[str, str]] = []
+
+    if isinstance(stems, dict):
+        for name, path in sorted(stems.items()):
+            export_records.append({"category": "stem", "name": str(name), "path": str(path)})
+
+    if isinstance(guitar_detail, dict):
+        for name, path in sorted(guitar_detail.items()):
+            export_records.append({"category": "guitar_detail", "name": str(name), "path": str(path)})
+
+    guitar_split = manifest.get("guitar_split", {}) if isinstance(manifest, dict) else {}
+    guitar_split_hash = ""
+    if isinstance(guitar_split, dict):
+        guitar_split_hash = str(guitar_split.get("hash", ""))
+
+    return {
+        "export_records": export_records,
+        "export_count": len(export_records),
+        "stem_count": len(stems) if isinstance(stems, dict) else 0,
+        "guitar_detail_count": len(guitar_detail) if isinstance(guitar_detail, dict) else 0,
+        "guitar_split_hash": guitar_split_hash,
+    }
