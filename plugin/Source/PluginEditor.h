@@ -19,6 +19,26 @@
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
 
+class SearchHeader final : public juce::Component
+{
+public:
+    SearchHeader();
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    void clear();
+    juce::String getText() const;
+    juce::TextEditor& getEditor() noexcept;
+
+    std::function<void(const juce::String&)> onSearchTextChanged;
+
+private:
+    juce::TextEditor searchEditor;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SearchHeader)
+};
+
 class GuitarStemSplitAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                                   public juce::FileDragAndDropTarget,
                                                   private juce::ListBoxModel,
@@ -70,6 +90,7 @@ private:
     void showSplitConfigurationDialog();
     void startSplitFromConfiguration (const SplitConfiguration& configuration);
     void rebuildVisibleTrackList();
+    void updateFilter (const juce::String& searchText);
     void restoreTrackSelection();
     void loadTrackPreview (const TrackMetadata& track);
     void clearTrackPreview();
@@ -204,6 +225,7 @@ private:
     juce::ToggleButton exportDebugToggle { "Export debug mid/side files" };
     juce::Slider outputGainSlider;
     juce::ProgressBar progressBar;
+    SearchHeader searchHeader;
     juce::ListBox trackListBox;
     juce::Viewport stemsViewport;
     juce::Component stemsViewportContent;
@@ -222,7 +244,8 @@ private:
     RealtimeTimeStretchAudioSource realtimeStretchSource;
     juce::AudioSourcePlayer previewPlayer;
     TrackDatabase trackDatabase;
-    std::vector<TrackMetadata> trackItems;
+    std::vector<TrackMetadata> fullTrackItems;
+    std::vector<TrackMetadata> displayTrackItems;
     std::optional<TrackMetadata> pendingTrack;
 
     double progressValue = 0.0;
@@ -252,6 +275,7 @@ private:
     juce::File lastPreviewFile;
     juce::File loadedManifestFile;
     juce::Time loadedManifestModified;
+    juce::String trackSearchText;
     juce::String selectedTrackId;
     std::set<int> selectedStemLaneIndices;
     int stemSelectionAnchorIndex = -1;

@@ -170,6 +170,66 @@ juce::File defaultOutputDirectoryForInput (const juce::File& inputFile)
 
 } // namespace
 
+SearchHeader::SearchHeader()
+{
+    addAndMakeVisible (searchEditor);
+    searchEditor.setBorder ({});
+    searchEditor.setIndents (0, 0);
+    searchEditor.setJustification (juce::Justification::centredLeft);
+    searchEditor.setFont (Theme::bodyFont (14.0f));
+    searchEditor.setTextToShowWhenEmpty ("Search tracks", Theme::accent().withAlpha (0.40f));
+    searchEditor.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+    searchEditor.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+    searchEditor.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+    searchEditor.setColour (juce::TextEditor::shadowColourId, juce::Colours::transparentBlack);
+    searchEditor.setColour (juce::TextEditor::textColourId, Theme::accent());
+    searchEditor.setColour (juce::TextEditor::highlightColourId, Theme::accent().withAlpha (0.20f));
+    searchEditor.setColour (juce::TextEditor::highlightedTextColourId, Theme::text());
+    searchEditor.setColour (juce::CaretComponent::caretColourId, Theme::accent());
+    searchEditor.onTextChange = [this]
+    {
+        if (onSearchTextChanged != nullptr)
+            onSearchTextChanged (searchEditor.getText());
+    };
+    searchEditor.onEscapeKey = [this]
+    {
+        searchEditor.clear();
+    };
+}
+
+void SearchHeader::paint (juce::Graphics& g)
+{
+    auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (juce::Colour (0xff0D0D0D));
+    g.fillRoundedRectangle (bounds, 5.0f);
+
+    const auto outline = searchEditor.hasKeyboardFocus (true)
+                           ? Theme::accent().withAlpha (0.42f)
+                           : juce::Colours::white.withAlpha (0.06f);
+    g.setColour (outline);
+    g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
+}
+
+void SearchHeader::resized()
+{
+    searchEditor.setBounds (getLocalBounds().reduced (12, 7));
+}
+
+void SearchHeader::clear()
+{
+    searchEditor.clear();
+}
+
+juce::String SearchHeader::getText() const
+{
+    return searchEditor.getText();
+}
+
+juce::TextEditor& SearchHeader::getEditor() noexcept
+{
+    return searchEditor;
+}
+
 GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (GuitarStemSplitAudioProcessor& p)
     : AudioProcessorEditor (&p),
       audioProcessor (p),
@@ -279,6 +339,12 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
 
     styleButton (addSongButton, Theme::accent(), juce::Colours::black);
     addAndMakeVisible (addSongButton);
+
+    searchHeader.onSearchTextChanged = [this] (const juce::String& text)
+    {
+        updateFilter (text);
+    };
+    addAndMakeVisible (searchHeader);
 
     trackListBox.setModel (this);
     trackListBox.setRowHeight (74);
@@ -667,7 +733,7 @@ bool GuitarStemSplitAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 
 int GuitarStemSplitAudioProcessorEditor::getNumRows()
 {
-    return (int) trackItems.size();
+    return (int) displayTrackItems.size();
 }
 
 void GuitarStemSplitAudioProcessorEditor::paintListBoxItem (int rowNumber,
@@ -676,10 +742,10 @@ void GuitarStemSplitAudioProcessorEditor::paintListBoxItem (int rowNumber,
                                                             int height,
                                                             bool rowIsSelected)
 {
-    if (! juce::isPositiveAndBelow (rowNumber, (int) trackItems.size()))
+    if (! juce::isPositiveAndBelow (rowNumber, (int) displayTrackItems.size()))
         return;
 
-    const auto& track = trackItems[(size_t) rowNumber];
+    const auto& track = displayTrackItems[(size_t) rowNumber];
     auto bounds = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (6.0f, 4.0f);
 
     g.setColour (rowIsSelected ? Theme::panelAlt().brighter (0.10f) : Theme::panel());
@@ -724,11 +790,11 @@ void GuitarStemSplitAudioProcessorEditor::paintListBoxItem (int rowNumber,
 
 void GuitarStemSplitAudioProcessorEditor::selectedRowsChanged (int lastRowSelected)
 {
-    if (! juce::isPositiveAndBelow (lastRowSelected, (int) trackItems.size()))
+    if (! juce::isPositiveAndBelow (lastRowSelected, (int) displayTrackItems.size()))
         return;
 
-    selectedTrackId = trackItems[(size_t) lastRowSelected].id;
-    loadTrackPreview (trackItems[(size_t) lastRowSelected]);
+    selectedTrackId = displayTrackItems[(size_t) lastRowSelected].id;
+    loadTrackPreview (displayTrackItems[(size_t) lastRowSelected]);
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::buildTrackKeyLabel (const TrackMetadata& track)
@@ -806,6 +872,8 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     leftPanelTitleLabel.setBounds (source.removeFromTop (18));
     source.removeFromTop (10);
     addSongButton.setBounds (source.removeFromTop (42));
+    source.removeFromTop (12);
+    searchHeader.setBounds (source.removeFromTop (38));
     source.removeFromTop (12);
     trackListBox.setBounds (source);
     emptyTrackStateLabel.setBounds (trackListBox.getBounds().reduced (18));
@@ -1008,36 +1076,78 @@ void GuitarStemSplitAudioProcessorEditor::refreshTrackLibrary (bool force)
     const auto now = juce::Time::getMillisecondCounter();
     if (! force && (now - lastTrackLibraryPollMs) < 750u)
     {
-        emptyTrackStateLabel.setVisible (activeTab == EditorTab::separation && trackItems.empty());
+        emptyTrackStateLabel.setVisible (activeTab == EditorTab::separation && displayTrackItems.empty());
         return;
     }
 
     lastTrackLibraryPollMs = now;
     const auto changed = trackDatabase.refreshFromHistory();
     const auto pendingMismatch = pendingTrack.has_value()
-                                   ? (trackItems.empty() || trackItems.front().id != pendingTrack->id)
-                                   : (! trackItems.empty() && trackItems.front().status == "Processing");
+                                   ? (fullTrackItems.empty() || fullTrackItems.front().id != pendingTrack->id)
+                                   : (! fullTrackItems.empty() && fullTrackItems.front().status == "Processing");
 
-    if (changed || pendingMismatch || trackItems.empty())
+    if (changed || pendingMismatch || fullTrackItems.empty())
         rebuildVisibleTrackList();
 
-    emptyTrackStateLabel.setVisible (activeTab == EditorTab::separation && trackItems.empty());
+    emptyTrackStateLabel.setVisible (activeTab == EditorTab::separation && displayTrackItems.empty());
 }
 
 void GuitarStemSplitAudioProcessorEditor::rebuildVisibleTrackList()
 {
-    trackItems = trackDatabase.getTracks();
+    fullTrackItems = trackDatabase.getTracks();
 
     if (pendingTrack.has_value())
-        trackItems.insert (trackItems.begin(), *pendingTrack);
+        fullTrackItems.insert (fullTrackItems.begin(), *pendingTrack);
+
+    updateFilter (trackSearchText);
+}
+
+void GuitarStemSplitAudioProcessorEditor::updateFilter (const juce::String& searchText)
+{
+    trackSearchText = searchText.trim();
+    displayTrackItems.clear();
+
+    if (trackSearchText.isEmpty())
+    {
+        displayTrackItems = fullTrackItems;
+    }
+    else
+    {
+        const auto searchNeedle = trackSearchText.toLowerCase();
+
+        for (const auto& track : fullTrackItems)
+        {
+            const auto matches = track.title.containsIgnoreCase (searchNeedle)
+                              || track.filePath.containsIgnoreCase (searchNeedle)
+                              || track.summary.containsIgnoreCase (searchNeedle)
+                              || track.bpm.containsIgnoreCase (searchNeedle)
+                              || track.key.containsIgnoreCase (searchNeedle);
+
+            if (matches)
+                displayTrackItems.push_back (track);
+        }
+    }
+
+    emptyTrackStateLabel.setText (
+        trackSearchText.isNotEmpty()
+          ? "No matching songs. Press Esc to clear search."
+          : "No songs processed yet. Click + to start.",
+        juce::dontSendNotification);
 
     trackListBox.updateContent();
+    if (! displayTrackItems.empty())
+    {
+        trackListBox.scrollToEnsureRowIsOnscreen (0);
+        if (auto* viewport = trackListBox.getViewport())
+            viewport->setViewPosition (viewport->getViewPositionX(), 0);
+    }
+
     restoreTrackSelection();
 }
 
 void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
 {
-    if (trackItems.empty())
+    if (displayTrackItems.empty())
     {
         trackListBox.deselectAllRows();
         selectedTrackId.clear();
@@ -1045,9 +1155,9 @@ void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
     }
 
     int rowToSelect = -1;
-    for (int index = 0; index < (int) trackItems.size(); ++index)
+    for (int index = 0; index < (int) displayTrackItems.size(); ++index)
     {
-        if (trackItems[(size_t) index].id == selectedTrackId)
+        if (displayTrackItems[(size_t) index].id == selectedTrackId)
         {
             rowToSelect = index;
             break;
@@ -1057,7 +1167,7 @@ void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
     if (rowToSelect < 0)
         rowToSelect = 0;
 
-    trackListBox.selectRow (rowToSelect, false, true);
+    trackListBox.selectRow (rowToSelect, true, true);
 }
 
 void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata& track)
@@ -1322,6 +1432,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshVisibleSections()
 
     for (juce::Component* component : { static_cast<juce::Component*> (&trackListBox),
                                         static_cast<juce::Component*> (&addSongButton),
+                                        static_cast<juce::Component*> (&searchHeader),
                                         static_cast<juce::Component*> (&emptyTrackStateLabel),
                                         static_cast<juce::Component*> (&waveformMetaLabel),
                                         static_cast<juce::Component*> (&waveformHintLabel),
