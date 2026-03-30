@@ -16,6 +16,7 @@ public:
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
                            float sliderPosProportional, float rotaryStartAngle, float rotaryEndAngle,
                            juce::Slider&) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
 };
 
 juce::Colour background();

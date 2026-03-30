@@ -79,6 +79,7 @@ private:
     void timerCallback() override;
     int getNumRows() override;
     void paintListBoxItem (int rowNumber, juce::Graphics&, int width, int height, bool rowIsSelected) override;
+    juce::Component* refreshComponentForRow (int rowNumber, bool isRowSelected, juce::Component* existingComponentToUpdate) override;
     void selectedRowsChanged (int lastRowSelected) override;
     void backendStatusChanged (const BackendBridge::Status& newStatus) override;
     void refreshUi();
@@ -89,8 +90,11 @@ private:
     void launchOutputChooser();
     void showSplitConfigurationDialog();
     void startSplitFromConfiguration (const SplitConfiguration& configuration);
+    void deleteTrackEntry (const juce::String& trackId);
+    void deleteSelectedTrackEntry();
     void rebuildVisibleTrackList();
     void updateFilter (const juce::String& searchText);
+    bool tryResolvePendingTrackFromHistory();
     void restoreTrackSelection();
     void loadTrackPreview (const TrackMetadata& track);
     void clearTrackPreview();
@@ -255,6 +259,7 @@ private:
     juce::Time historyLastModified;
     juce::uint32 lastTrackLibraryPollMs = 0;
     juce::uint32 lastHistoryPollMs = 0;
+    juce::uint32 delayedTrackRefreshAtMs = 0;
     juce::Time runStartedAt;
     juce::String activeRuntimeDevice;
     bool observedRunInProgress = false;
@@ -275,6 +280,8 @@ private:
     juce::File lastPreviewFile;
     juce::File loadedManifestFile;
     juce::Time loadedManifestModified;
+    juce::String preferredTrackFilePath;
+    juce::String preferredTrackOutputDirectory;
     juce::String trackSearchText;
     juce::String selectedTrackId;
     std::set<int> selectedStemLaneIndices;

@@ -13,11 +13,20 @@ juce::String fallbackTagValue (const juce::String& value, const juce::String& fa
 {
     return value.isNotEmpty() ? value : fallback;
 }
+
+juce::File getApplicationSupportStateDirectory()
+{
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+        .getChildFile ("Library")
+        .getChildFile ("Application Support")
+        .getChildFile ("Guitar Stem Split");
+}
 } // namespace
 
 TrackDatabase::TrackDatabase()
 {
     loadCacheIfPresent();
+    refreshFromHistory();
 }
 
 bool TrackDatabase::refreshFromHistory()
@@ -67,6 +76,48 @@ bool TrackDatabase::refreshFromHistory()
     return true;
 }
 
+bool TrackDatabase::deleteTrackById (const juce::String& trackId)
+{
+    if (trackId.isEmpty())
+        return false;
+
+    const auto historyFile = getHistorySourceFile();
+    if (! historyFile.existsAsFile())
+        return false;
+
+    const auto parsed = juce::JSON::parse (historyFile.loadFileAsString());
+    auto* array = parsed.getArray();
+    if (array == nullptr)
+        return false;
+
+    bool removed = false;
+    juce::Array<juce::var> filtered;
+    filtered.ensureStorageAllocated (array->size());
+
+    for (const auto& entry : *array)
+    {
+        auto* object = entry.getDynamicObject();
+        if (object != nullptr && object->getProperty ("id").toString() == trackId)
+        {
+            removed = true;
+            continue;
+        }
+
+        filtered.add (entry);
+    }
+
+    if (! removed)
+        return false;
+
+    historyFile.getParentDirectory().createDirectory();
+    if (! historyFile.replaceWithText (juce::JSON::toString (juce::var (filtered), true)))
+        return false;
+
+    historyLastModified = {};
+    refreshFromHistory();
+    return true;
+}
+
 const std::vector<TrackMetadata>& TrackDatabase::getTracks() const noexcept
 {
     return tracks;
@@ -92,8 +143,7 @@ juce::File TrackDatabase::getDatabaseFile() const
 
 juce::File TrackDatabase::getStateDirectory()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("Guitar Stem Split");
+    return getApplicationSupportStateDirectory();
 }
 
 juce::File TrackDatabase::getLegacyHistoryFile()

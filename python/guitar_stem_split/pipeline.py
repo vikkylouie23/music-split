@@ -6,6 +6,8 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+import librosa
+import numpy as np
 import torch
 
 from .audio_io import load_audio, save_audio
@@ -16,6 +18,58 @@ from .mid_side import encode_mid_side, stereo_width
 from .models import BandSplitSeparator, DemucsStage, MvsepLeadRhythmClient
 from .one_click import resolve_preset
 from .status import StatusReporter
+
+
+def _format_key_name(index: int, minor: bool) -> str:
+    pitch_names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    return pitch_names[index % 12] + ("m" if minor else "")
+
+
+def estimate_track_metadata(input_file: Path, logger: SessionLogger) -> dict[str, str]:
+    try:
+        # Keep analysis light enough for interactive use while still being musically useful.
+        audio, sample_rate = librosa.load(input_file.as_posix(), sr=22050, mono=True, duration=150.0)
+        if audio.size == 0:
+            return {"bpm": "", "key": ""}
+
+        onset_env = librosa.onset.onset_strength(y=audio, sr=sample_rate)
+        tempo, _ = librosa.beat.beat_track(onset_envelope=onset_env, sr=sample_rate)
+        tempo_value = float(np.atleast_1d(tempo)[0]) if np.size(tempo) else 0.0
+        bpm = str(int(round(tempo_value))) if tempo_value > 0.0 else ""
+
+        chroma = librosa.feature.chroma_cqt(y=audio, sr=sample_rate)
+        if chroma.size == 0:
+            return {"bpm": bpm, "key": ""}
+
+        chroma_mean = chroma.mean(axis=1)
+        if float(chroma_mean.sum()) <= 0.0:
+            return {"bpm": bpm, "key": ""}
+
+        chroma_mean = chroma_mean / chroma_mean.sum()
+
+        major_profile = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+        minor_profile = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+
+        best_score = -1.0
+        best_key = ""
+
+        for index in range(12):
+            major_score = float(np.corrcoef(chroma_mean, np.roll(major_profile, index))[0, 1])
+            minor_score = float(np.corrcoef(chroma_mean, np.roll(minor_profile, index))[0, 1])
+
+            if np.isfinite(major_score) and major_score > best_score:
+                best_score = major_score
+                best_key = _format_key_name(index, False)
+
+            if np.isfinite(minor_score) and minor_score > best_score:
+                best_score = minor_score
+                best_key = _format_key_name(index, True)
+
+        logger.log(f"Track metadata estimated: bpm={bpm or '--'} key={best_key or '--'}")
+        return {"bpm": bpm, "key": best_key}
+    except Exception as exc:
+        logger.log(f"Track metadata analysis skipped: {exc}")
+        return {"bpm": "", "key": ""}
 
 
 def resolve_device(runtime: RuntimeOptions) -> str:
@@ -139,6 +193,8 @@ def run_pipeline(
         save_audio(debug_dir / "guitar_mid.wav", torch.stack([mid, mid], dim=0), sr, runtime.mp3_bitrate_kbps)
         save_audio(debug_dir / "guitar_side.wav", torch.stack([side, side], dim=0), sr, runtime.mp3_bitrate_kbps)
 
+    track_metadata = estimate_track_metadata(input_file, logger)
+
     reporter.write(
         phase="finalize",
         message="Stage 4/4: Writing manifest",
@@ -152,6 +208,9 @@ def run_pipeline(
         "output_dir": output_dir.as_posix(),
         "device": device,
         "preset": preset.name,
+        "bpm": track_metadata["bpm"],
+        "key": track_metadata["key"],
+        "track_metadata": track_metadata,
         "stems": exported_stems,
         "guitar_detail": {name: path.as_posix() for name, path in guitar_detail.items()},
         "metrics": {

@@ -28,6 +28,7 @@ public:
     TrackDatabase();
 
     bool refreshFromHistory();
+    bool deleteTrackById (const juce::String& trackId);
     const std::vector<TrackMetadata>& getTracks() const noexcept;
 
     juce::File getHistorySourceFile() const;

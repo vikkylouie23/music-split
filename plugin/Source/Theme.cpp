@@ -16,6 +16,9 @@ void StudioLookAndFeel::drawButtonBackground (juce::Graphics& g,
                                               bool shouldDrawButtonAsHighlighted,
                                               bool shouldDrawButtonAsDown)
 {
+    if (static_cast<bool> (button.getProperties().getWithDefault ("textOnlyButton", false)))
+        return;
+
     auto bounds = button.getLocalBounds().toFloat().reduced (0.5f);
     const auto cornerSize = 8.0f;
     const auto isPrimary = static_cast<bool> (button.getProperties().getWithDefault ("primaryAction", false));
@@ -52,6 +55,15 @@ void StudioLookAndFeel::drawButtonBackground (juce::Graphics& g,
     g.drawRoundedRectangle (bounds, cornerSize, isPrimary ? 1.2f : 1.0f);
 }
 
+juce::Font StudioLookAndFeel::getTextButtonFont (juce::TextButton& button, int buttonHeight)
+{
+    if (static_cast<bool> (button.getProperties().getWithDefault ("textOnlyButton", false)))
+        return bodyFont ((float) buttonHeight * 0.70f);
+
+    const auto isPrimary = static_cast<bool> (button.getProperties().getWithDefault ("primaryAction", false));
+    return titleFont ((float) buttonHeight * (isPrimary ? 0.33f : 0.38f));
+}
+
 void StudioLookAndFeel::drawButtonText (juce::Graphics& g,
                                         juce::TextButton& button,
                                         bool shouldDrawButtonAsHighlighted,
@@ -60,8 +72,7 @@ void StudioLookAndFeel::drawButtonText (juce::Graphics& g,
     juce::ignoreUnused (shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
 
     auto bounds = button.getLocalBounds();
-    const auto isPrimary = static_cast<bool> (button.getProperties().getWithDefault ("primaryAction", false));
-    g.setFont (titleFont (bounds.getHeight() * (isPrimary ? 0.33f : 0.38f)));
+    g.setFont (getTextButtonFont (button, bounds.getHeight()));
     g.setColour (button.findColour (button.getToggleState() ? juce::TextButton::textColourOnId
                                                             : juce::TextButton::textColourOffId));
     g.drawFittedText (button.getButtonText(), bounds.reduced (8, 1), juce::Justification::centred, 1);
