@@ -75,10 +75,14 @@ target_sources(GuitarStemSplit
     plugin/Source/PluginProcessor.h
     plugin/Source/RealtimeTimeStretchAudioSource.cpp
     plugin/Source/RealtimeTimeStretchAudioSource.h
+    plugin/Source/SplitConfigurationDialog.cpp
+    plugin/Source/SplitConfigurationDialog.h
     plugin/Source/Theme.cpp
     plugin/Source/Theme.h
     plugin/Source/StemLaneView.cpp
     plugin/Source/StemLaneView.h
+    plugin/Source/TrackDatabase.cpp
+    plugin/Source/TrackDatabase.h
     plugin/Source/WaveformOverview.cpp
     plugin/Source/WaveformOverview.h
 )
@@ -133,12 +137,16 @@ add_executable(gss_preview_smoke
   plugin/Source/PluginProcessor.h
   plugin/Source/RealtimeTimeStretchAudioSource.cpp
   plugin/Source/RealtimeTimeStretchAudioSource.h
+  plugin/Source/SplitConfigurationDialog.cpp
+  plugin/Source/SplitConfigurationDialog.h
   plugin/Source/BackendBridge.cpp
   plugin/Source/BackendBridge.h
   plugin/Source/Theme.cpp
   plugin/Source/Theme.h
   plugin/Source/StemLaneView.cpp
   plugin/Source/StemLaneView.h
+  plugin/Source/TrackDatabase.cpp
+  plugin/Source/TrackDatabase.h
   plugin/Source/WaveformOverview.cpp
   plugin/Source/WaveformOverview.h
 )

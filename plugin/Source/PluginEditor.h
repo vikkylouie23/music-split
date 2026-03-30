@@ -4,12 +4,15 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <optional>
 #include <set>
 
 #include "PluginProcessor.h"
 #include "RealtimeTimeStretchAudioSource.h"
+#include "SplitConfigurationDialog.h"
 #include "StemLaneView.h"
 #include "Theme.h"
+#include "TrackDatabase.h"
 #include "WaveformOverview.h"
 
 #if JucePlugin_Build_Standalone
@@ -18,6 +21,7 @@
 
 class GuitarStemSplitAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                                   public juce::FileDragAndDropTarget,
+                                                  private juce::ListBoxModel,
                                                   private juce::Timer,
                                                   private BackendBridge::Listener
 {
@@ -53,12 +57,24 @@ private:
     };
 
     void timerCallback() override;
+    int getNumRows() override;
+    void paintListBoxItem (int rowNumber, juce::Graphics&, int width, int height, bool rowIsSelected) override;
+    void selectedRowsChanged (int lastRowSelected) override;
     void backendStatusChanged (const BackendBridge::Status& newStatus) override;
     void refreshUi();
-    void refreshHistory();
+    void refreshTrackLibrary (bool force = false);
+    void refreshHistory (bool force = false);
     void refreshMvsepAccountInfo();
     void launchInputChooser();
     void launchOutputChooser();
+    void showSplitConfigurationDialog();
+    void startSplitFromConfiguration (const SplitConfiguration& configuration);
+    void rebuildVisibleTrackList();
+    void restoreTrackSelection();
+    void loadTrackPreview (const TrackMetadata& track);
+    void clearTrackPreview();
+    static juce::String buildTrackKeyLabel (const TrackMetadata& track);
+    static juce::String buildTrackBpmLabel (const TrackMetadata& track);
     void setPresetButtonState();
     void setWorkflowButtonState();
     void updateStatusText (const BackendBridge::Status& status);
@@ -146,10 +162,12 @@ private:
     juce::Label transportTimeLabel;
     juce::Label playbackSpeedLabel;
     juce::Label masterVolumeLabel;
+    juce::Label emptyTrackStateLabel;
 
     juce::TextButton separationTabButton { "Separation" };
     juce::TextButton historyTabButton { "History" };
     juce::TextButton settingsTabButton { "Settings" };
+    juce::TextButton addSongButton { "+ Add Song To Split" };
     juce::TextButton chooseInputButton { "Choose Song" };
     juce::TextButton chooseOutputButton { "Export Folder" };
     juce::TextButton runButton { "Split To 6 Stems + Lead/Rhythm" };
@@ -186,6 +204,7 @@ private:
     juce::ToggleButton exportDebugToggle { "Export debug mid/side files" };
     juce::Slider outputGainSlider;
     juce::ProgressBar progressBar;
+    juce::ListBox trackListBox;
     juce::Viewport stemsViewport;
     juce::Component stemsViewportContent;
 
@@ -202,12 +221,17 @@ private:
     juce::MixerAudioSource stemsMixer;
     RealtimeTimeStretchAudioSource realtimeStretchSource;
     juce::AudioSourcePlayer previewPlayer;
+    TrackDatabase trackDatabase;
+    std::vector<TrackMetadata> trackItems;
+    std::optional<TrackMetadata> pendingTrack;
 
     double progressValue = 0.0;
     BackendBridge::Status cachedStatus;
     juce::Array<juce::var> historyEntries;
     juce::String mvsepInfoText { "MVSep: not checked yet" };
     juce::Time historyLastModified;
+    juce::uint32 lastTrackLibraryPollMs = 0;
+    juce::uint32 lastHistoryPollMs = 0;
     juce::Time runStartedAt;
     juce::String activeRuntimeDevice;
     bool observedRunInProgress = false;
@@ -228,6 +252,7 @@ private:
     juce::File lastPreviewFile;
     juce::File loadedManifestFile;
     juce::Time loadedManifestModified;
+    juce::String selectedTrackId;
     std::set<int> selectedStemLaneIndices;
     int stemSelectionAnchorIndex = -1;
 
