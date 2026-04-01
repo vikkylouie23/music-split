@@ -71,6 +71,8 @@ target_sources(GuitarStemSplit
     plugin/Source/BackendBridge.h
     plugin/Source/PluginEditor.cpp
     plugin/Source/PluginEditor.h
+    plugin/Source/MacWindowStyling.h
+    plugin/Source/MacWindowStyling.mm
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginProcessor.h
     plugin/Source/RealtimeTimeStretchAudioSource.cpp
@@ -133,6 +135,8 @@ add_executable(gss_preview_smoke
   tools/gss_preview_smoke.cpp
   plugin/Source/PluginEditor.cpp
   plugin/Source/PluginEditor.h
+  plugin/Source/MacWindowStyling.h
+  plugin/Source/MacWindowStyling.mm
   plugin/Source/PluginProcessor.cpp
   plugin/Source/PluginProcessor.h
   plugin/Source/RealtimeTimeStretchAudioSource.cpp

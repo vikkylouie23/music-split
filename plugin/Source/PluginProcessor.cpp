@@ -5,6 +5,7 @@ namespace
 {
 constexpr auto bypassId = "bypass";
 constexpr auto outputGainId = "outputGain";
+constexpr auto outputGainMinusInfinityDb = -60.0f;
 }
 
 GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
@@ -73,7 +74,7 @@ void GuitarStemSplitAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     }
 
     const auto gainDb = state.getRawParameterValue (outputGainId)->load();
-    buffer.applyGain (juce::Decibels::decibelsToGain (gainDb));
+    buffer.applyGain (juce::Decibels::decibelsToGain (gainDb, outputGainMinusInfinityDb));
 }
 
 juce::AudioProcessorEditor* GuitarStemSplitAudioProcessor::createEditor()
@@ -385,7 +386,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout GuitarStemSplitAudioProcesso
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
     params.push_back (std::make_unique<juce::AudioParameterBool> (bypassId, "Bypass", false));
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        outputGainId, "Output Gain", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f));
+        outputGainId, "Output Gain", juce::NormalisableRange<float> (outputGainMinusInfinityDb, 12.0f, 0.1f), 0.0f));
     return { params.begin(), params.end() };
 }
 

@@ -51,6 +51,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void parentHierarchyChanged() override;
     bool keyPressed (const juce::KeyPress&) override;
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
@@ -118,6 +119,7 @@ private:
     void refreshStemLanes();
     void updateStemLanePlayheads();
     void refreshStemSelectionVisuals();
+    void configureStandaloneWindow();
     void loadStemLanesFromManifest (const juce::File& manifestFile);
     void importAudioFile (const juce::File& file);
     bool loadStandalonePreviewFile (const juce::File& file);
@@ -260,6 +262,7 @@ private:
     juce::Time historyLastModified;
     juce::uint32 lastTrackLibraryPollMs = 0;
     juce::uint32 lastSlowUiRefreshMs = 0;
+    bool standaloneWindowConfigured = false;
     bool transportButtonsInitialized = false;
     bool lastTransportLoaded = false;
     bool lastTransportBusy = false;
@@ -304,6 +307,7 @@ private:
     juce::Rectangle<int> waveformBounds;
     juce::Rectangle<int> stemsBounds;
     juce::Rectangle<int> progressCardBounds;
+    juce::Rectangle<int> transportCardBounds;
     juce::Rectangle<int> masterVolumeCardBounds;
     juce::Rectangle<int> summaryCardBounds;
     juce::Rectangle<int> errorCardBounds;
