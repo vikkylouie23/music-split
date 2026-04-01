@@ -30,10 +30,11 @@ void styleLabel (juce::Label& label, float size, juce::Colour colour, juce::Just
 
 void styleTabButton (juce::TextButton& button, bool active)
 {
-    const auto fill = active ? Theme::accent().withAlpha (0.18f) : Theme::panelAlt().withAlpha (0.92f);
-    const auto text = active ? Theme::accentSoft() : Theme::textMuted();
+    const auto fill = active ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f)
+                             : Theme::panel();
+    const auto text = active ? Theme::text() : Theme::textMuted();
     styleButton (button, fill, text);
-    button.setColour (juce::TextButton::buttonOnColourId, Theme::accent().withAlpha (0.24f));
+    button.setColour (juce::TextButton::buttonOnColourId, active ? Theme::panelRaised() : Theme::panel());
 }
 
 void drawGlow (juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour colour, float radiusScale, float alphaScale)
@@ -215,50 +216,66 @@ void paintTrackListRow (juce::Graphics& g,
                         bool rowIsSelected,
                         float rightReserveWidth)
 {
-    auto outerBounds = bounds.toFloat().reduced (6.0f, 4.0f);
+    auto outerBounds = bounds.toFloat().reduced (6.0f, 6.0f);
+    const auto cornerSize = 20.0f;
 
-    g.setColour (rowIsSelected ? Theme::panelAlt().brighter (0.10f) : Theme::panel());
-    g.fillRoundedRectangle (outerBounds, 12.0f);
-    g.setColour (rowIsSelected ? Theme::accent().withAlpha (0.38f) : juce::Colours::white.withAlpha (0.04f));
-    g.drawRoundedRectangle (outerBounds, 12.0f, 1.0f);
+    juce::Path shadowPath;
+    shadowPath.addRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
+    juce::DropShadow ((rowIsSelected ? Theme::accent() : juce::Colours::black).withAlpha (rowIsSelected ? 0.05f : 0.10f), 10, { 0, 3 })
+        .drawForPath (g, shadowPath);
 
-    auto content = outerBounds.reduced (12.0f, 10.0f);
-    if (rightReserveWidth > 0.0f)
-        content.removeFromRight (rightReserveWidth);
+    g.setColour (rowIsSelected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f)
+                               : Theme::panel());
+    g.fillRoundedRectangle (outerBounds, cornerSize);
 
-    auto titleArea = content.removeFromTop (22.0f);
+    if (rowIsSelected)
+    {
+        auto selectionWash = outerBounds.reduced (1.5f);
+        g.setColour (Theme::accent().withAlpha (0.10f));
+        g.fillRoundedRectangle (selectionWash, cornerSize - 2.0f);
+    }
+
+    g.setColour (rowIsSelected ? Theme::focusRing().withAlpha (0.56f) : Theme::hairline().withAlpha (0.64f));
+    g.drawRoundedRectangle (outerBounds, cornerSize, 1.0f);
+
+    auto content = outerBounds.reduced (16.0f, 14.0f);
+    auto rightColumn = content.removeFromRight (juce::jmax (160.0f, rightReserveWidth + 98.0f));
+    content.removeFromRight (16.0f);
+
+    auto titleArea = content.removeFromTop (24.0f);
     g.setColour (Theme::text());
-    g.setFont (Theme::titleFont (15.0f));
+    g.setFont (Theme::titleFont (16.5f));
     g.drawFittedText (track.title, titleArea.toNearestInt(), juce::Justification::centredLeft, 1);
 
-    auto statusArea = content.removeFromTop (18.0f);
-    g.setColour (track.status == "Processing" || track.status == "Finishing"
-                   ? Theme::accentSoft()
-                   : track.success ? Theme::textMuted() : Theme::danger());
-    g.setFont (Theme::bodyFont (12.0f));
-    g.drawFittedText (track.status + "  " + track.summary, statusArea.toNearestInt(), juce::Justification::centredLeft, 1);
+    auto summaryArea = content.removeFromTop (21.0f);
+    g.setColour (Theme::textMuted().withAlpha (0.92f));
+    g.setFont (Theme::bodyFont (12.7f));
+    g.drawFittedText (track.summary, summaryArea.toNearestInt(), juce::Justification::centredLeft, 1);
 
-    auto tagRow = content.removeFromTop (22.0f);
-    const auto drawTag = [&] (juce::String text, juce::Rectangle<float> area)
+    const auto statusText = track.status == "Ready" ? juce::String() : track.status;
+    auto statusArea = rightColumn.removeFromTop (24.0f);
+    if (statusText.isNotEmpty())
     {
-        g.setColour (Theme::accent().withAlpha (0.12f));
-        g.fillRoundedRectangle (area, 6.0f);
-        g.setColour (Theme::accent().withAlpha (0.42f));
-        g.drawRoundedRectangle (area, 6.0f, 1.0f);
-        g.setColour (Theme::accentSoft());
-        g.setFont (Theme::bodyFont (11.0f));
-        g.drawFittedText (text, area.toNearestInt().reduced (8, 0), juce::Justification::centred, 1);
-    };
+        g.setColour (track.status == "Processing" || track.status == "Finishing"
+                       ? Theme::accentSoft()
+                       : track.success ? Theme::text().withAlpha (0.92f) : Theme::danger());
+        g.setFont (Theme::titleFont (15.0f));
+        g.drawFittedText (statusText, statusArea.toNearestInt(), juce::Justification::centredRight, 1);
+    }
 
-    drawTag ("BPM " + (track.bpm.isNotEmpty() ? track.bpm : "--"), tagRow.removeFromLeft (78.0f));
-    tagRow.removeFromLeft (8.0f);
-    drawTag ("KEY " + (track.key.isNotEmpty() ? track.key : "--"), tagRow.removeFromLeft (72.0f));
+    rightColumn.removeFromTop (10.0f);
+    auto metaArea = rightColumn.removeFromTop (18.0f);
+    g.setColour (Theme::textMuted().withAlpha (0.86f));
+    g.setFont (Theme::bodyFont (11.2f));
+    g.drawFittedText ("BPM " + (track.bpm.isNotEmpty() ? track.bpm : "--")
+                        + "   KEY " + (track.key.isNotEmpty() ? track.key : "--"),
+                      metaArea.toNearestInt(), juce::Justification::centredRight, 1);
 
     if (track.status == "Processing" || track.status == "Finishing")
     {
         juce::Path glow;
-        glow.addRoundedRectangle (outerBounds.reduced (1.0f), 12.0f);
-        juce::DropShadow (Theme::accent().withAlpha (0.10f), 10, {}).drawForPath (g, glow);
+        glow.addRoundedRectangle (outerBounds.reduced (1.0f), cornerSize - 2.0f);
+        juce::DropShadow (Theme::accent().withAlpha (0.08f), 10, {}).drawForPath (g, glow);
     }
 }
 
@@ -329,12 +346,12 @@ SearchHeader::SearchHeader()
     searchEditor.setIndents (0, 0);
     searchEditor.setJustification (juce::Justification::centredLeft);
     searchEditor.setFont (Theme::bodyFont (14.0f));
-    searchEditor.setTextToShowWhenEmpty ("Search tracks", Theme::accent().withAlpha (0.40f));
+    searchEditor.setTextToShowWhenEmpty ("Search tracks", Theme::textMuted().withAlpha (0.70f));
     searchEditor.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
     searchEditor.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
     searchEditor.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
     searchEditor.setColour (juce::TextEditor::shadowColourId, juce::Colours::transparentBlack);
-    searchEditor.setColour (juce::TextEditor::textColourId, Theme::accent());
+    searchEditor.setColour (juce::TextEditor::textColourId, Theme::text());
     searchEditor.setColour (juce::TextEditor::highlightColourId, Theme::accent().withAlpha (0.20f));
     searchEditor.setColour (juce::TextEditor::highlightedTextColourId, Theme::text());
     searchEditor.setColour (juce::CaretComponent::caretColourId, Theme::accent());
@@ -352,14 +369,18 @@ SearchHeader::SearchHeader()
 void SearchHeader::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (juce::Colour (0xff0D0D0D));
-    g.fillRoundedRectangle (bounds, 5.0f);
+    juce::Path shadowPath;
+    shadowPath.addRoundedRectangle (bounds.translated (0.0f, 2.0f), 18.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.08f), 8, { 0, 2 }).drawForPath (g, shadowPath);
+
+    g.setColour (Theme::panel());
+    g.fillRoundedRectangle (bounds, 18.0f);
 
     const auto outline = searchEditor.hasKeyboardFocus (true)
-                           ? Theme::accent().withAlpha (0.42f)
-                           : juce::Colours::white.withAlpha (0.06f);
+                           ? Theme::focusRing().withAlpha (0.56f)
+                           : Theme::hairline().withAlpha (0.64f);
     g.setColour (outline);
-    g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
+    g.drawRoundedRectangle (bounds, 18.0f, 1.0f);
 }
 
 void SearchHeader::resized()
@@ -487,9 +508,10 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (emptyTrackStateLabel);
     originalWaveformView.setWaveformAppearance (Theme::accent(), 0.85f, 0.90f);
     originalWaveformView.setShowContainerChrome (false);
+    originalWaveformView.setShowOutline (false);
     addAndMakeVisible (originalWaveformView);
 
-    styleButton (addSongButton, Theme::accent(), juce::Colours::black);
+    styleButton (addSongButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
     addAndMakeVisible (addSongButton);
 
     searchHeader.onSearchTextChanged = [this] (const juce::String& text)
@@ -499,7 +521,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (searchHeader);
 
     trackListBox.setModel (this);
-    trackListBox.setRowHeight (74);
+    trackListBox.setRowHeight (92);
     trackListBox.setMultipleSelectionEnabled (false);
     trackListBox.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     trackListBox.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
@@ -549,8 +571,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
 
     styleButton (chooseInputButton, Theme::panelAlt(), Theme::text());
     styleButton (chooseOutputButton, Theme::panelAlt(), Theme::text());
-    styleButton (runButton, Theme::accent(), juce::Colours::black);
-    styleButton (cancelButton, Theme::danger(), Theme::text());
+    styleButton (runButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.10f), Theme::text());
     styleButton (openOutputButton, Theme::panelAlt(), Theme::text());
     styleButton (openLogButton, Theme::panelAlt(), Theme::text());
     styleButton (openHistoryOutputButton, Theme::panelAlt(), Theme::text());
@@ -558,12 +579,12 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleButton (openHistoryManifestButton, Theme::panelAlt(), Theme::text());
     styleButton (refreshMvsepButton, Theme::panelAlt(), Theme::text());
     styleButton (audioSettingsButton, Theme::panelAlt(), Theme::text());
-    styleButton (ultraButton, Theme::accentSoft().withAlpha (0.92f), juce::Colours::black);
+    styleButton (ultraButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
     styleButton (balancedButton, Theme::panelAlt(), Theme::text());
     styleButton (fasterButton, Theme::panelAlt(), Theme::text());
-    styleButton (localButton, Theme::accentSoft().withAlpha (0.92f), juce::Colours::black);
+    styleButton (localButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
     styleButton (mvsepButton, Theme::panelAlt(), Theme::text());
-    styleButton (previewPlayButton, Theme::accent(), juce::Colours::black);
+    styleButton (previewPlayButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.10f), Theme::text());
     styleButton (previewStopButton, Theme::panelAlt(), Theme::text());
     styleButton (previewLoopButton, Theme::panelAlt(), Theme::text());
     styleButton (previewReturnButton, Theme::panelAlt(), Theme::text());
@@ -571,14 +592,14 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleButton (speed50Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed75Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed85Button, Theme::panelAlt(), Theme::textMuted());
-    styleButton (speed100Button, Theme::accentSoft(), juce::Colours::black);
+    styleButton (speed100Button, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
 
     separationTabButton.onClick = [this] { setActiveTab (EditorTab::separation); };
     historyTabButton.onClick = [this] { setActiveTab (EditorTab::history); };
     settingsTabButton.onClick = [this] { setActiveTab (EditorTab::settings); };
     addSongButton.onClick = [this] { showSplitConfigurationDialog(); };
 
-    for (auto* button : { &chooseInputButton, &chooseOutputButton, &runButton, &cancelButton, &openOutputButton,
+    for (auto* button : { &chooseInputButton, &chooseOutputButton, &runButton, &openOutputButton,
                           &openLogButton, &openHistoryOutputButton, &openHistoryLogButton, &openHistoryManifestButton,
                           &refreshMvsepButton, &audioSettingsButton, &ultraButton, &balancedButton, &fasterButton, &localButton, &mvsepButton,
                           &previewPlayButton, &previewStopButton, &previewLoopButton, &previewReturnButton,
@@ -586,6 +607,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         addAndMakeVisible (*button);
 
     runButton.getProperties().set ("primaryAction", true);
+    previewPlayButton.getProperties().set ("primaryAction", true);
+    cancelButton.setVisible (false);
 
     for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox })
         addAndMakeVisible (*combo);
@@ -948,20 +971,26 @@ void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
 
     Theme::drawPanel (g, sourcePanelBounds.toFloat(), Theme::panel(), 24.0f);
     Theme::drawPanel (g, statusPanelBounds.toFloat(), Theme::panel(), 24.0f);
-    Theme::drawPanel (g, actionPanelBounds.toFloat(), Theme::panelAlt(), 24.0f);
+    Theme::drawPanel (g, actionPanelBounds.toFloat(), Theme::panel(), 24.0f);
 
-    Theme::drawOutline (g, sourcePanelBounds.toFloat(), juce::Colours::white.withAlpha (0.05f), 24.0f);
-    Theme::drawOutline (g, statusPanelBounds.toFloat(), juce::Colours::white.withAlpha (0.05f), 24.0f);
-    Theme::drawOutline (g, actionPanelBounds.toFloat(), juce::Colours::white.withAlpha (0.05f), 24.0f);
+    Theme::drawOutline (g, sourcePanelBounds.toFloat(), Theme::hairline().withAlpha (0.64f), 24.0f);
+    Theme::drawOutline (g, statusPanelBounds.toFloat(), Theme::hairline().withAlpha (0.64f), 24.0f);
+    Theme::drawOutline (g, actionPanelBounds.toFloat(), Theme::hairline().withAlpha (0.64f), 24.0f);
 
     if (activeTab == EditorTab::separation)
     {
-        Theme::drawPanel (g, progressCardBounds.toFloat(), Theme::panelAlt().brighter (0.03f), 18.0f);
-        Theme::drawPanel (g, summaryCardBounds.toFloat(), Theme::panelAlt().brighter (0.04f), 18.0f);
-        Theme::drawPanel (g, errorCardBounds.toFloat(), Theme::panelAlt().darker (0.02f), 18.0f);
-        Theme::drawOutline (g, progressCardBounds.toFloat(), Theme::accent().withAlpha (0.18f), 18.0f);
-        Theme::drawOutline (g, summaryCardBounds.toFloat(), Theme::accent().withAlpha (0.22f), 18.0f);
-        Theme::drawOutline (g, errorCardBounds.toFloat(), Theme::danger().withAlpha (0.22f), 18.0f);
+        Theme::drawPanel (g, progressCardBounds.toFloat(), Theme::panel(), 20.0f);
+        Theme::drawOutline (g, progressCardBounds.toFloat(), Theme::hairline().withAlpha (0.64f), 20.0f);
+
+        auto waveformCard = waveformBounds.toFloat().reduced (6.0f, 6.0f);
+        const auto cornerSize = 20.0f;
+        juce::Path waveformShadow;
+        waveformShadow.addRoundedRectangle (waveformCard.translated (0.0f, 3.0f), cornerSize);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.12f), 12, { 0, 4 }).drawForPath (g, waveformShadow);
+        g.setColour (Theme::panel());
+        g.fillRoundedRectangle (waveformCard, cornerSize);
+        g.setColour (Theme::hairline().withAlpha (0.64f));
+        g.drawRoundedRectangle (waveformCard, cornerSize, 1.0f);
     }
 
     if (activeTab == EditorTab::separation && runButton.isVisible())
@@ -970,10 +999,8 @@ void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
                              ? (float) (0.60 + 0.40 * std::sin (juce::Time::getMillisecondCounterHiRes() * 0.008))
                              : 0.14f;
         juce::Path glowPath;
-        glowPath.addRoundedRectangle (runButton.getBounds().toFloat().reduced (1.0f), 8.0f);
-        juce::DropShadow (Theme::accent().withAlpha (0.08f + 0.06f * pulse), 12, {}).drawForPath (g, glowPath);
-        juce::DropShadow (juce::Colours::white.withAlpha (0.025f + 0.025f * pulse), 3, {}).drawForPath (g, glowPath);
-        drawGlow (g, runButton.getBounds().toFloat(), Theme::accent(), 1.2f, 0.02f + 0.04f * pulse);
+        glowPath.addRoundedRectangle (runButton.getBounds().toFloat().reduced (1.0f), 18.0f);
+        juce::DropShadow (Theme::accent().withAlpha (0.04f + 0.03f * pulse), 10, {}).drawForPath (g, glowPath);
     }
 }
 
@@ -1030,9 +1057,9 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     status.removeFromTop (6);
     waveformHintLabel.setBounds (status.removeFromTop (18));
     status.removeFromTop (14);
-    waveformBounds = status.removeFromTop (220);
-    originalWaveformView.setBounds (waveformBounds);
-    status.removeFromTop (12);
+    waveformBounds = status.removeFromTop (204);
+    originalWaveformView.setBounds (waveformBounds.reduced (8, 8));
+    status.removeFromTop (10);
     stemsTitleLabel.setBounds (status.removeFromTop (20));
     status.removeFromTop (6);
     stemsHintLabel.setBounds (status.removeFromTop (18));
@@ -1058,49 +1085,54 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     progressBar.setBounds (progress.removeFromTop (18));
 
     action.removeFromTop (8);
-    auto transportRow = action.removeFromTop (42);
-    previewPlayButton.setBounds (transportRow.removeFromLeft (118));
+    auto transportRow = action.removeFromTop (54);
+    previewPlayButton.setBounds (transportRow.removeFromLeft (152));
     transportRow.removeFromLeft (10);
-    previewStopButton.setBounds (transportRow.removeFromLeft (118));
+    previewStopButton.setBounds (transportRow.removeFromLeft (112));
     transportRow.removeFromLeft (10);
-    previewLoopButton.setBounds (transportRow.removeFromLeft (92));
+    previewLoopButton.setBounds (transportRow.removeFromLeft (112));
     transportRow.removeFromLeft (10);
-    previewReturnButton.setBounds (transportRow.removeFromLeft (64));
-    transportRow.removeFromLeft (18);
-    transportStatusLabel.setBounds (transportRow.removeFromLeft (240));
-    transportTimeLabel.setBounds (transportRow.removeFromRight (160));
+    previewReturnButton.setBounds (transportRow.removeFromLeft (84));
 
-    action.removeFromTop (8);
+    action.removeFromTop (12);
+    auto transportMeta = action.removeFromTop (20);
+    transportStatusLabel.setBounds (transportMeta.removeFromLeft (340));
+    transportTimeLabel.setBounds (transportMeta.removeFromRight (150));
+
+    action.removeFromTop (10);
+    auto lowerCluster = action.removeFromTop (44);
+    auto speedCluster = lowerCluster.removeFromLeft (320);
+    auto knobColumn = lowerCluster.removeFromRight (132);
+    lowerCluster.removeFromRight (12);
+
+    auto speedPillRow = speedCluster.withHeight (36).withCentre (speedCluster.getCentre());
+    speed35Button.setBounds (speedPillRow.removeFromLeft (54));
+    speedPillRow.removeFromLeft (8);
+    speed50Button.setBounds (speedPillRow.removeFromLeft (54));
+    speedPillRow.removeFromLeft (8);
+    speed75Button.setBounds (speedPillRow.removeFromLeft (54));
+    speedPillRow.removeFromLeft (8);
+    speed85Button.setBounds (speedPillRow.removeFromLeft (54));
+    speedPillRow.removeFromLeft (8);
+    speed100Button.setBounds (speedPillRow.removeFromLeft (62));
+
+    outputGainSlider.setBounds (knobColumn.withSizeKeepingCentre (102, 102).translated (0, 6));
+
+    action.removeFromTop (14);
     auto lowerArea = action;
     auto rightColumn = lowerArea.removeFromRight (212);
     lowerArea.removeFromRight (18);
 
-    playbackSpeedLabel.setBounds (lowerArea.removeFromTop (16));
-    lowerArea.removeFromTop (6);
-    auto speedRow = lowerArea.removeFromTop (30);
-    speed35Button.setBounds (speedRow.removeFromLeft (64));
-    speedRow.removeFromLeft (8);
-    speed50Button.setBounds (speedRow.removeFromLeft (64));
-    speedRow.removeFromLeft (8);
-    speed75Button.setBounds (speedRow.removeFromLeft (64));
-    speedRow.removeFromLeft (8);
-    speed85Button.setBounds (speedRow.removeFromLeft (64));
-    speedRow.removeFromLeft (8);
-    speed100Button.setBounds (speedRow.removeFromLeft (68));
+    playbackSpeedLabel.setBounds (0, 0, 0, 0);
+    masterVolumeLabel.setBounds (0, 0, 0, 0);
 
-    lowerArea.removeFromTop (10);
-    auto buttonRow = lowerArea.removeFromTop (38);
-    cancelButton.setBounds (buttonRow.removeFromLeft (120));
+    auto buttonRow = lowerArea.removeFromTop (40);
+    openOutputButton.setBounds (buttonRow.removeFromLeft (132));
     buttonRow.removeFromLeft (10);
-    openOutputButton.setBounds (buttonRow.removeFromLeft (150));
-    buttonRow.removeFromLeft (10);
-    openLogButton.setBounds (buttonRow.removeFromLeft (120));
+    openLogButton.setBounds (buttonRow.removeFromLeft (132));
+    cancelButton.setBounds (0, 0, 0, 0);
 
-    rightColumn.removeFromTop (6);
-    masterVolumeLabel.setBounds (rightColumn.removeFromTop (18));
-    rightColumn.removeFromTop (4);
-    auto knobZone = rightColumn.removeFromTop (118);
-    outputGainSlider.setBounds (knobZone.withSizeKeepingCentre (102, 102).translated (0, -10));
+    rightColumn = {};
 
     summaryCardBounds = {};
     errorCardBounds = {};
@@ -1647,22 +1679,22 @@ void GuitarStemSplitAudioProcessorEditor::launchOutputChooser()
 void GuitarStemSplitAudioProcessorEditor::setPresetButtonState()
 {
     const auto preset = audioProcessor.getSelectedPreset();
-    styleButton (ultraButton, preset == "ultra-clean" ? Theme::accentSoft() : Theme::panelAlt(),
-                 preset == "ultra-clean" ? juce::Colours::black : Theme::text());
-    styleButton (balancedButton, preset == "balanced" ? Theme::accentSoft() : Theme::panelAlt(),
-                 preset == "balanced" ? juce::Colours::black : Theme::text());
-    styleButton (fasterButton, preset == "faster" ? Theme::accentSoft() : Theme::panelAlt(),
-                 preset == "faster" ? juce::Colours::black : Theme::text());
+    styleButton (ultraButton, preset == "ultra-clean" ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 Theme::text());
+    styleButton (balancedButton, preset == "balanced" ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 Theme::text());
+    styleButton (fasterButton, preset == "faster" ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 Theme::text());
     repaint();
 }
 
 void GuitarStemSplitAudioProcessorEditor::setWorkflowButtonState()
 {
     const auto stemsOnly = audioProcessor.getSelectedProcessMode() == "stems-only";
-    styleButton (localButton, stemsOnly ? Theme::accentSoft() : Theme::panelAlt(),
-                 stemsOnly ? juce::Colours::black : Theme::text());
-    styleButton (mvsepButton, ! stemsOnly ? Theme::accentSoft() : Theme::panelAlt(),
-                 ! stemsOnly ? juce::Colours::black : Theme::text());
+    styleButton (localButton, stemsOnly ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 Theme::text());
+    styleButton (mvsepButton, ! stemsOnly ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 Theme::text());
     repaint();
 }
 
@@ -1898,8 +1930,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
     previewReturnButton.setEnabled (loaded);
     previewPlayButton.setButtonText (previewPlaybackActive ? "Pause" : "Play");
     styleButton (previewLoopButton,
-                 loopEnabled && loopEndSeconds > loopStartSeconds ? Theme::accentSoft() : Theme::panelAlt(),
-                 loopEnabled && loopEndSeconds > loopStartSeconds ? juce::Colours::black : Theme::text());
+                 loopEnabled && loopEndSeconds > loopStartSeconds ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 Theme::text());
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
@@ -1909,8 +1941,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
     {
         const auto active = std::abs (displayRate - rate) < 0.001;
         styleButton (button,
-                     active ? Theme::accentSoft() : Theme::panelAlt(),
-                     active ? juce::Colours::black : Theme::textMuted());
+                     active ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                     active ? Theme::text() : Theme::textMuted());
         button.setEnabled (! previewStretchBusy);
     };
 
@@ -1926,9 +1958,9 @@ void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
     if (stemsBounds.isEmpty())
         return;
 
-    const auto laneHeight = 86;
+    const auto laneHeight = 96;
     const auto laneGap = 8;
-    auto contentWidth = juce::jmax (stemsViewport.getMaximumVisibleWidth(), stemsBounds.getWidth());
+    auto contentWidth = juce::jmax (stemsViewport.getMaximumVisibleWidth(), stemsBounds.getWidth()) - 16;
     auto y = 0;
 
     for (auto* lane : stemLanes)
@@ -2644,9 +2676,9 @@ void GuitarStemSplitAudioProcessorEditor::refreshRunButtonAppearance()
 {
     const auto isActive = cachedStatus.running && activeTab == EditorTab::separation;
     const auto pulse = isActive ? (float) (0.5 + 0.5 * std::sin (juce::Time::getMillisecondCounterHiRes() * 0.008)) : 0.0f;
-    const auto fill = isActive ? Theme::accent().interpolatedWith (Theme::accentSoft(), 0.28f + 0.22f * pulse)
-                               : Theme::accent();
-    styleButton (runButton, fill, juce::Colours::black);
+    const auto fill = isActive ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.10f + 0.06f * pulse)
+                               : Theme::panelRaised().interpolatedWith (Theme::accent(), 0.10f);
+    styleButton (runButton, fill, Theme::text());
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshSettingsSummary()

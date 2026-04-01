@@ -9,7 +9,7 @@ WaveformOverview::WaveformOverview()
 {
     formatManager.registerBasicFormats();
     thumbnail.addChangeListener (this);
-    setOpaque (true);
+    setOpaque (false);
 }
 
 WaveformOverview::~WaveformOverview()
@@ -26,17 +26,18 @@ void WaveformOverview::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
     const auto waveformArea = showContainerChrome ? bounds.reduced (18.0f, 24.0f)
-                                                  : bounds.reduced (8.0f, 10.0f);
+                                                  : bounds.reduced (16.0f, 16.0f);
+    const auto cornerSize = 20.0f;
 
-    g.setColour (Theme::panel().darker (0.08f));
-    g.fillRect (bounds);
+    g.setColour (showContainerChrome ? Theme::panel() : Theme::panel());
+    g.fillRoundedRectangle (bounds, cornerSize);
 
     if (showContainerChrome)
         Theme::drawRecessedPanel (g, bounds, 14.0f);
-    else
+    else if (showOutline)
     {
-        g.setColour (Theme::panel().darker (0.10f));
-        g.fillRect (bounds);
+        g.setColour (Theme::hairline().withAlpha (0.60f));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), cornerSize, 1.0f);
     }
 
     if (thumbnail.getTotalLength() > 0.0)
@@ -48,18 +49,12 @@ void WaveformOverview::paint (juce::Graphics& g)
         {
             const auto loopX = secondsToPosition (loopStartSeconds);
             const auto loopWidth = juce::jmax (2.0f, secondsToPosition (loopEndSeconds) - loopX);
-            g.setColour (Theme::accent().withAlpha (0.10f));
+            g.setColour (Theme::accent().withAlpha (0.08f));
             g.fillRoundedRectangle (juce::Rectangle<float> (loopX, waveformArea.getY(), loopWidth, waveformArea.getHeight()), 8.0f);
         }
 
         auto waveformPath = createWaveformPath (waveformArea);
-        juce::ColourGradient waveformGradient (waveformColour.withAlpha (waveformFillAlpha),
-                                               waveformArea.getCentreX(), waveformArea.getY(),
-                                               juce::Colours::transparentBlack,
-                                               waveformArea.getCentreX(), waveformArea.getBottom(), false);
-        waveformGradient.addColour (0.55, waveformColour.withAlpha (waveformFillAlpha * 0.12f));
-        waveformGradient.addColour (1.0, juce::Colours::transparentBlack);
-        g.setGradientFill (waveformGradient);
+        g.setColour (waveformColour.withAlpha (waveformFillAlpha * 0.72f));
         g.fillPath (waveformPath);
 
         g.setColour (waveformColour.withAlpha (waveformStrokeAlpha));
@@ -69,7 +64,7 @@ void WaveformOverview::paint (juce::Graphics& g)
         {
             const auto startX = secondsToPosition (loopStartSeconds);
             const auto endX = secondsToPosition (loopEndSeconds);
-            g.setColour (Theme::accentSoft().withAlpha (0.90f));
+            g.setColour (Theme::accentSoft().withAlpha (0.82f));
             g.fillRect (juce::Rectangle<float> (startX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight()));
             g.fillRect (juce::Rectangle<float> (endX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight()));
         }
@@ -80,7 +75,7 @@ void WaveformOverview::paint (juce::Graphics& g)
         juce::Path playheadPath;
         playheadPath.addRectangle (playheadX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight());
         if (playheadGlowEnabled)
-            juce::DropShadow (juce::Colours::white.withAlpha (0.30f), 8, {}).drawForPath (g, playheadPath);
+            juce::DropShadow (Theme::accentSoft().withAlpha (0.10f), 6, {}).drawForPath (g, playheadPath);
         g.setColour (juce::Colours::white.withAlpha (0.96f));
         g.fillRect (juce::Rectangle<float> (playheadX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight()));
         g.fillEllipse (playheadX - 4.0f, waveformArea.getY() - 6.0f, 8.0f, 8.0f);
@@ -95,16 +90,25 @@ void WaveformOverview::paint (juce::Graphics& g)
 
     if (dragActive)
     {
-        g.setColour (Theme::accent().withAlpha (0.28f));
-        g.fillRoundedRectangle (bounds, 14.0f);
-        g.setColour (Theme::accentSoft());
-        g.drawRoundedRectangle (bounds.reduced (3.0f), 12.0f, 2.0f);
+        g.setColour (Theme::accent().withAlpha (0.10f));
+        g.fillRoundedRectangle (bounds, cornerSize);
+        g.setColour (Theme::focusRing().withAlpha (0.56f));
+        g.drawRoundedRectangle (bounds.reduced (2.0f), cornerSize - 2.0f, 1.0f);
     }
     else if (showContainerChrome)
     {
-        g.setColour (Theme::accent().withAlpha (0.14f));
-        g.drawRoundedRectangle (bounds.reduced (1.0f), 14.0f, 1.5f);
+        g.setColour (Theme::hairline().withAlpha (0.64f));
+        g.drawRoundedRectangle (bounds.reduced (1.0f), 14.0f, 1.0f);
     }
+}
+
+void WaveformOverview::setShowOutline (bool shouldShow)
+{
+    if (showOutline == shouldShow)
+        return;
+
+    showOutline = shouldShow;
+    repaint();
 }
 
 void WaveformOverview::mouseDown (const juce::MouseEvent& event)

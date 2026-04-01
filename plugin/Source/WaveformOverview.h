@@ -25,6 +25,7 @@ public:
     void clearLoopRegion();
     void setWaveformAppearance (juce::Colour colour, float fillAlpha, float strokeAlpha = 0.8f);
     void setShowContainerChrome (bool shouldShow);
+    void setShowOutline (bool shouldShow);
     void setPlayheadGlowEnabled (bool shouldEnable);
 
     std::function<void(double)> onSeekRequested;
@@ -49,6 +50,7 @@ private:
     bool dragActive = false;
     bool isSelectingRegion = false;
     bool showContainerChrome = true;
+    bool showOutline = true;
     bool playheadGlowEnabled = true;
     float mouseDownX = 0.0f;
     float selectionAnchorX = 0.0f;

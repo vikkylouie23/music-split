@@ -25,24 +25,30 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto bounds = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (Theme::panel().brighter (isMouseOver() ? 0.10f : 0.04f));
-        g.fillRoundedRectangle (bounds, 7.0f);
-        g.setColour (Theme::accent().withAlpha (dragFile.existsAsFile() ? 0.42f : 0.12f));
-        g.drawRoundedRectangle (bounds, 7.0f, 1.0f);
+        constexpr float cornerSize = 12.0f;
+        g.setColour (Theme::panel());
+        g.fillRoundedRectangle (bounds, cornerSize);
+        if (dragFile.existsAsFile())
+        {
+            g.setColour (Theme::accent().withAlpha (0.08f));
+            g.fillRoundedRectangle (bounds.reduced (1.5f), cornerSize - 1.5f);
+        }
+        g.setColour (dragFile.existsAsFile() ? Theme::focusRing().withAlpha (0.46f) : Theme::hairline().withAlpha (0.64f));
+        g.drawRoundedRectangle (bounds, cornerSize, 1.0f);
 
         juce::Path icon;
-        auto iconArea = bounds.reduced (7.0f);
-        icon.startNewSubPath (iconArea.getX(), iconArea.getCentreY());
-        icon.lineTo (iconArea.getRight() - 5.0f, iconArea.getCentreY());
-        icon.lineTo (iconArea.getRight() - 9.0f, iconArea.getCentreY() - 4.0f);
-        icon.startNewSubPath (iconArea.getRight() - 5.0f, iconArea.getCentreY());
-        icon.lineTo (iconArea.getRight() - 9.0f, iconArea.getCentreY() + 4.0f);
-        icon.startNewSubPath (iconArea.getX() + 2.0f, iconArea.getBottom() - 2.0f);
-        icon.lineTo (iconArea.getX() + 2.0f, iconArea.getY() + 2.0f);
-        icon.lineTo (iconArea.getX() + 8.0f, iconArea.getY() + 2.0f);
+        auto iconArea = bounds.reduced (13.0f, 10.0f);
+        const auto centreY = iconArea.getCentreY();
+        const auto shaftStart = iconArea.getX() + 2.0f;
+        const auto shaftEnd = iconArea.getRight() - 7.0f;
+        icon.startNewSubPath (shaftStart, centreY);
+        icon.lineTo (shaftEnd, centreY);
+        icon.startNewSubPath (shaftEnd - 4.0f, centreY - 4.0f);
+        icon.lineTo (shaftEnd, centreY);
+        icon.lineTo (shaftEnd - 4.0f, centreY + 4.0f);
 
-        g.setColour (Theme::accentSoft().withAlpha (dragFile.existsAsFile() ? 0.95f : 0.25f));
-        g.strokePath (icon, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (Theme::accentSoft().withAlpha (dragFile.existsAsFile() ? 0.90f : 0.42f));
+        g.strokePath (icon, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     void mouseDown (const juce::MouseEvent& event) override
@@ -93,9 +99,9 @@ void styleTrackButton (juce::TextButton& button, juce::Colour fill, juce::Colour
 
 StemLaneView::StemLaneView()
 {
-    setOpaque (true);
-    styleLaneLabel (stemNameLabel, 12.5f, Theme::accentSoft(), juce::Justification::centredLeft);
-    styleLaneLabel (stemFileLabel, 11.0f, Theme::textMuted(), juce::Justification::centredLeft);
+    setOpaque (false);
+    styleLaneLabel (stemNameLabel, 16.0f, Theme::text(), juce::Justification::centredLeft);
+    styleLaneLabel (stemFileLabel, 12.5f, Theme::textMuted(), juce::Justification::centredLeft);
 
     stemNameLabel.setText ("Stem", juce::dontSendNotification);
     stemFileLabel.setText ("No file loaded", juce::dontSendNotification);
@@ -113,6 +119,8 @@ StemLaneView::StemLaneView()
     addAndMakeVisible (muteButton);
     addAndMakeVisible (*dragHandle);
     addAndMakeVisible (waveformView);
+    soloButton.getProperties().set ("stemMiniButton", true);
+    muteButton.getProperties().set ("stemMiniButton", true);
 
     soloButton.onClick = [this]
     {
@@ -144,36 +152,47 @@ StemLaneView::~StemLaneView() = default;
 
 void StemLaneView::resized()
 {
-    auto bounds = getLocalBounds().reduced (12, 10);
-    auto leftColumn = bounds.removeFromLeft (228);
-    stemNameLabel.setBounds (leftColumn.removeFromTop (18));
+    auto bounds = getLocalBounds().reduced (20, 16);
+    auto leftColumn = bounds.removeFromLeft (224);
+    bounds.removeFromRight (10);
+
+    stemNameLabel.setBounds (leftColumn.removeFromTop (22));
     leftColumn.removeFromTop (4);
-    stemFileLabel.setBounds (leftColumn.removeFromTop (16));
-    leftColumn.removeFromTop (8);
-    auto buttonRow = leftColumn.removeFromTop (24);
-    soloButton.setBounds (buttonRow.removeFromLeft (34));
+    stemFileLabel.setBounds (leftColumn.removeFromTop (18));
+    leftColumn.removeFromTop (6);
+
+    auto buttonRow = leftColumn.removeFromTop (34);
+    soloButton.setBounds (buttonRow.removeFromLeft (52));
     buttonRow.removeFromLeft (8);
-    muteButton.setBounds (buttonRow.removeFromLeft (34));
-    buttonRow.removeFromLeft (10);
-    dragHandle->setBounds (buttonRow.removeFromLeft (30));
-    waveformView.setBounds (bounds);
+    muteButton.setBounds (buttonRow.removeFromLeft (52));
+    buttonRow.removeFromLeft (8);
+    dragHandle->setBounds (buttonRow.removeFromLeft (52));
+
+    waveformView.setBounds (bounds.reduced (0, 2));
 }
 
 void StemLaneView::paint (juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
-    g.setColour (selected ? Theme::panelAlt().brighter (0.08f) : Theme::panelAlt());
-    g.fillRect (bounds);
-    g.setColour (selected ? Theme::accent().withAlpha (0.18f) : juce::Colours::white.withAlpha (0.04f));
-    g.drawLine (bounds.getX() + 198.0f, bounds.getY() + 10.0f, bounds.getX() + 198.0f, bounds.getBottom() - 10.0f, 1.0f);
-    g.setColour (selected ? Theme::accentSoft().withAlpha (0.46f) : juce::Colours::white.withAlpha (0.03f));
-    g.drawRect (bounds.toNearestInt(), 1);
+    auto outerBounds = getLocalBounds().toFloat().reduced (6.0f, 6.0f);
+    const auto cornerSize = 20.0f;
+    juce::Path shadowPath;
+    shadowPath.addRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
+    juce::DropShadow ((selected ? Theme::accent() : juce::Colours::black).withAlpha (selected ? 0.05f : 0.10f), 10, { 0, 3 })
+        .drawForPath (g, shadowPath);
+
+    g.setColour (selected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.06f)
+                          : Theme::panel());
+    g.fillRoundedRectangle (outerBounds, cornerSize);
 
     if (selected)
     {
-        g.setColour (Theme::accent().withAlpha (0.12f));
-        g.fillRect (juce::Rectangle<float> (bounds.getX(), bounds.getY(), 3.0f, bounds.getHeight()));
+        auto selectionWash = outerBounds.reduced (1.5f);
+        g.setColour (Theme::accent().withAlpha (0.08f));
+        g.fillRoundedRectangle (selectionWash, cornerSize - 2.0f);
     }
+
+    g.setColour (selected ? Theme::focusRing().withAlpha (0.56f) : Theme::hairline().withAlpha (0.64f));
+    g.drawRoundedRectangle (outerBounds, cornerSize, 1.0f);
 }
 
 void StemLaneView::mouseDown (const juce::MouseEvent& event)
@@ -186,6 +205,8 @@ void StemLaneView::setStemName (juce::String newName)
 {
     stemName = std::move (newName);
     stemNameLabel.setText (stemName, juce::dontSendNotification);
+    stemFileLabel.setText (currentStemFile.existsAsFile() ? currentStemFile.getFileName() : "No file loaded",
+                           juce::dontSendNotification);
 
     const auto upper = stemName.toUpperCase();
     if (upper.contains ("RHYTHM"))
@@ -202,7 +223,7 @@ void StemLaneView::setStemFile (const juce::File& file)
         return;
 
     currentStemFile = file;
-    stemFileLabel.setText (file.getFileName(), juce::dontSendNotification);
+    stemFileLabel.setText (file.existsAsFile() ? file.getFileName() : "No file loaded", juce::dontSendNotification);
     static_cast<FileDragHandle&> (*dragHandle).setFile (file);
     waveformView.setFile (file);
 }
@@ -263,9 +284,12 @@ const juce::String& StemLaneView::getStemName() const noexcept
 void StemLaneView::refreshButtonAppearance()
 {
     styleTrackButton (soloButton,
-                      soloed ? Theme::accentSoft() : Theme::panel(),
-                      soloed ? juce::Colours::black : Theme::textMuted());
+                      soloed ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panelRaised().interpolatedWith (Theme::panel(), 0.55f),
+                      soloed ? Theme::text() : Theme::text().withAlpha (0.86f));
     styleTrackButton (muteButton,
-                      muted ? Theme::danger() : Theme::panel(),
-                      Theme::text());
+                      muted ? Theme::panelRaised().interpolatedWith (Theme::danger(), 0.10f) : Theme::panelRaised().interpolatedWith (Theme::panel(), 0.55f),
+                      muted ? Theme::text() : Theme::text().withAlpha (0.86f));
+    soloButton.setButtonText ("S");
+    muteButton.setButtonText ("M");
+    dragHandle->repaint();
 }

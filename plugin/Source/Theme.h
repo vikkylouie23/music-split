@@ -22,11 +22,14 @@ public:
 juce::Colour background();
 juce::Colour panel();
 juce::Colour panelAlt();
+juce::Colour panelRaised();
 juce::Colour accent();
 juce::Colour accentSoft();
 juce::Colour danger();
 juce::Colour text();
 juce::Colour textMuted();
+juce::Colour hairline();
+juce::Colour focusRing();
 
 juce::Font headlineFont(float size);
 juce::Font titleFont(float size);
