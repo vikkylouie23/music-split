@@ -99,6 +99,7 @@ void styleTrackButton (juce::TextButton& button, juce::Colour fill, juce::Colour
 
 StemLaneView::StemLaneView()
 {
+    setBufferedToImage (true);
     setOpaque (false);
     styleLaneLabel (stemNameLabel, 16.0f, Theme::text(), juce::Justification::centredLeft);
     styleLaneLabel (stemFileLabel, 12.5f, Theme::textMuted(), juce::Justification::centredLeft);
@@ -175,10 +176,8 @@ void StemLaneView::paint (juce::Graphics& g)
 {
     auto outerBounds = getLocalBounds().toFloat().reduced (6.0f, 6.0f);
     const auto cornerSize = 20.0f;
-    juce::Path shadowPath;
-    shadowPath.addRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
-    juce::DropShadow ((selected ? Theme::accent() : juce::Colours::black).withAlpha (selected ? 0.05f : 0.10f), 10, { 0, 3 })
-        .drawForPath (g, shadowPath);
+    g.setColour ((selected ? Theme::accent() : juce::Colours::black).withAlpha (selected ? 0.05f : 0.10f));
+    g.fillRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
 
     g.setColour (selected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.06f)
                           : Theme::panel());

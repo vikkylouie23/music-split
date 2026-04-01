@@ -165,9 +165,8 @@ juce::Font bodyFont     (float size) { return makeInterFont (size, juce::Font::p
 
 void drawPanel (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour fillColour, float cornerSize)
 {
-    juce::Path panelShadow;
-    panelShadow.addRoundedRectangle (area.translated (0.0f, 2.0f), cornerSize);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.10f), 10, { 0, 3 }).drawForPath (g, panelShadow);
+    g.setColour (juce::Colours::black.withAlpha (0.10f));
+    g.fillRoundedRectangle (area.translated (0.0f, 2.0f), cornerSize);
 
     g.setColour (fillColour);
     g.fillRoundedRectangle (area, cornerSize);

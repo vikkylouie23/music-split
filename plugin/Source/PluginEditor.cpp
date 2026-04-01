@@ -37,16 +37,6 @@ void styleTabButton (juce::TextButton& button, bool active)
     button.setColour (juce::TextButton::buttonOnColourId, active ? Theme::panelRaised() : Theme::panel());
 }
 
-void drawGlow (juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour colour, float radiusScale, float alphaScale)
-{
-    for (int i = 0; i < 4; ++i)
-    {
-        const auto expansion = radiusScale + (float) i * 4.0f;
-        g.setColour (colour.withAlpha (alphaScale / (float) (i + 1)));
-        g.drawRoundedRectangle (bounds.expanded (expansion), 18.0f + expansion, 2.0f);
-    }
-}
-
 juce::File getPreviewStretchResourcesDirectory()
 {
     const auto appBundle = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
@@ -219,10 +209,8 @@ void paintTrackListRow (juce::Graphics& g,
     auto outerBounds = bounds.toFloat().reduced (6.0f, 6.0f);
     const auto cornerSize = 20.0f;
 
-    juce::Path shadowPath;
-    shadowPath.addRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
-    juce::DropShadow ((rowIsSelected ? Theme::accent() : juce::Colours::black).withAlpha (rowIsSelected ? 0.05f : 0.10f), 10, { 0, 3 })
-        .drawForPath (g, shadowPath);
+    g.setColour ((rowIsSelected ? Theme::accent() : juce::Colours::black).withAlpha (rowIsSelected ? 0.05f : 0.10f));
+    g.fillRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
 
     g.setColour (rowIsSelected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f)
                                : Theme::panel());
@@ -271,12 +259,7 @@ void paintTrackListRow (juce::Graphics& g,
                         + "   KEY " + (track.key.isNotEmpty() ? track.key : "--"),
                       metaArea.toNearestInt(), juce::Justification::centredRight, 1);
 
-    if (track.status == "Processing" || track.status == "Finishing")
-    {
-        juce::Path glow;
-        glow.addRoundedRectangle (outerBounds.reduced (1.0f), cornerSize - 2.0f);
-        juce::DropShadow (Theme::accent().withAlpha (0.08f), 10, {}).drawForPath (g, glow);
-    }
+    juce::ignoreUnused (track);
 }
 
 class TrackListRowComponent final : public juce::Component
@@ -284,6 +267,7 @@ class TrackListRowComponent final : public juce::Component
 public:
     TrackListRowComponent()
     {
+        setBufferedToImage (true);
         setInterceptsMouseClicks (false, true);
         moreButton.getProperties().set ("textOnlyButton", true);
         moreButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -341,6 +325,7 @@ private:
 
 SearchHeader::SearchHeader()
 {
+    setBufferedToImage (true);
     addAndMakeVisible (searchEditor);
     searchEditor.setBorder ({});
     searchEditor.setIndents (0, 0);
@@ -369,9 +354,8 @@ SearchHeader::SearchHeader()
 void SearchHeader::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-    juce::Path shadowPath;
-    shadowPath.addRoundedRectangle (bounds.translated (0.0f, 2.0f), 18.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.08f), 8, { 0, 2 }).drawForPath (g, shadowPath);
+    g.setColour (juce::Colours::black.withAlpha (0.08f));
+    g.fillRoundedRectangle (bounds.translated (0.0f, 2.0f), 18.0f);
 
     g.setColour (Theme::panel());
     g.fillRoundedRectangle (bounds, 18.0f);
@@ -509,6 +493,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     originalWaveformView.setWaveformAppearance (Theme::accent(), 0.85f, 0.90f);
     originalWaveformView.setShowContainerChrome (false);
     originalWaveformView.setShowOutline (false);
+    originalWaveformView.setPlayheadGlowEnabled (false);
     addAndMakeVisible (originalWaveformView);
 
     styleButton (addSongButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
@@ -883,7 +868,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     realtimeStretchSource.setRate (selectedPlaybackRate);
     previewPlayer.setSource (&realtimeStretchSource);
     outputGainSlider.onValueChange();
-    startTimerHz (60);
+    startTimerHz (30);
 }
 
 GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
@@ -993,15 +978,6 @@ void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (waveformCard, cornerSize, 1.0f);
     }
 
-    if (activeTab == EditorTab::separation && runButton.isVisible())
-    {
-        const auto pulse = cachedStatus.running
-                             ? (float) (0.60 + 0.40 * std::sin (juce::Time::getMillisecondCounterHiRes() * 0.008))
-                             : 0.14f;
-        juce::Path glowPath;
-        glowPath.addRoundedRectangle (runButton.getBounds().toFloat().reduced (1.0f), 18.0f);
-        juce::DropShadow (Theme::accent().withAlpha (0.04f + 0.03f * pulse), 10, {}).drawForPath (g, glowPath);
-    }
 }
 
 void GuitarStemSplitAudioProcessorEditor::resized()
@@ -1212,8 +1188,26 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
         refreshTrackLibrary (true);
     }
 
-    refreshUi();
-    refreshRunButtonAppearance();
+    refreshPreviewState();
+
+    if ((now - lastSlowUiRefreshMs) < 250u)
+        return;
+
+    lastSlowUiRefreshMs = now;
+
+    const auto input = audioProcessor.getSelectedInputFile();
+    inputPathLabel.setText (input.existsAsFile() ? input.getFullPathName() : "No source file selected", juce::dontSendNotification);
+
+    const auto output = audioProcessor.getSelectedOutputDirectory();
+    outputPathLabel.setText (output.getFullPathName().isNotEmpty() ? output.getFullPathName() : "No export folder selected", juce::dontSendNotification);
+    if (output.getFullPathName().isNotEmpty() && ! cachedStatus.running)
+        monitorLabel.setText ("Log: " + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
+
+    refreshTrackLibrary();
+    cachedStatus = audioProcessor.getBackendBridge().getStatus();
+    refreshSettingsSummary();
+    updateStatusText (cachedStatus);
+    refreshHistory();
 }
 
 void GuitarStemSplitAudioProcessorEditor::backendStatusChanged (const BackendBridge::Status& newStatus)
@@ -1685,7 +1679,6 @@ void GuitarStemSplitAudioProcessorEditor::setPresetButtonState()
                  Theme::text());
     styleButton (fasterButton, preset == "faster" ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
                  Theme::text());
-    repaint();
 }
 
 void GuitarStemSplitAudioProcessorEditor::setWorkflowButtonState()
@@ -1695,7 +1688,6 @@ void GuitarStemSplitAudioProcessorEditor::setWorkflowButtonState()
                  Theme::text());
     styleButton (mvsepButton, ! stemsOnly ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
                  Theme::text());
-    repaint();
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::currentWorkflowLabel() const
@@ -1827,7 +1819,6 @@ void GuitarStemSplitAudioProcessorEditor::refreshVisibleSections()
     resultDetailLabel.setVisible (false);
     errorTitleLabel.setVisible (false);
     errorDetailLabel.setVisible (false);
-    repaint();
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
@@ -1918,25 +1909,46 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
 
     refreshTransportButtons();
     refreshSpeedButtons();
-    refreshStemLanes();
+    updateStemLanePlayheads();
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
 {
     const auto loaded = previewReaderSource != nullptr || shouldMonitorStems();
+    const auto loopAvailable = loaded && loopEndSeconds > loopStartSeconds;
+
+    if (transportButtonsInitialized
+        && loaded == lastTransportLoaded
+        && previewStretchBusy == lastTransportBusy
+        && loopAvailable == lastTransportLoopAvailable
+        && previewPlaybackActive == lastTransportPlaying)
+        return;
+
+    transportButtonsInitialized = true;
+    lastTransportLoaded = loaded;
+    lastTransportBusy = previewStretchBusy;
+    lastTransportLoopAvailable = loopAvailable;
+    lastTransportPlaying = previewPlaybackActive;
+
     previewPlayButton.setEnabled (loaded && ! previewStretchBusy);
     previewStopButton.setEnabled (loaded);
-    previewLoopButton.setEnabled (loaded && loopEndSeconds > loopStartSeconds);
+    previewLoopButton.setEnabled (loopAvailable);
     previewReturnButton.setEnabled (loaded);
     previewPlayButton.setButtonText (previewPlaybackActive ? "Pause" : "Play");
     styleButton (previewLoopButton,
-                 loopEnabled && loopEndSeconds > loopStartSeconds ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+                 loopEnabled && loopAvailable ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
                  Theme::text());
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
 {
     const auto displayRate = previewStretchBusy ? requestedPlaybackRate : selectedPlaybackRate;
+    if (std::abs (lastStyledSpeedRate - displayRate) < 0.001 && lastSpeedBusy == previewStretchBusy)
+        return;
+
+    lastStyledSpeedRate = displayRate;
+    lastSpeedBusy = previewStretchBusy;
+
     const auto applyStyle = [this, displayRate] (juce::TextButton& button, double rate)
     {
         const auto active = std::abs (displayRate - rate) < 0.001;
@@ -1970,10 +1982,21 @@ void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
 
         lane->setBounds (0, y, contentWidth, laneHeight);
         y += laneHeight + laneGap;
-        lane->setPlayheadSeconds (previewTransport.getCurrentPosition(), previewTransport.getLengthInSeconds());
     }
 
     stemsViewportContent.setSize (contentWidth, juce::jmax (stemsBounds.getHeight(), y));
+}
+
+void GuitarStemSplitAudioProcessorEditor::updateStemLanePlayheads()
+{
+    const auto positionSeconds = previewTransport.getCurrentPosition();
+    const auto lengthSeconds = previewTransport.getLengthInSeconds();
+
+    for (auto* lane : stemLanes)
+    {
+        if (lane->isVisible())
+            lane->setPlayheadSeconds (positionSeconds, lengthSeconds);
+    }
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshStemSelectionVisuals()
@@ -3173,5 +3196,4 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
     runButton.setEnabled (! status.running);
     cancelButton.setEnabled (status.running);
     refreshRunButtonAppearance();
-    repaint();
 }

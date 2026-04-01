@@ -116,6 +116,7 @@ private:
     void refreshTransportButtons();
     void refreshSpeedButtons();
     void refreshStemLanes();
+    void updateStemLanePlayheads();
     void refreshStemSelectionVisuals();
     void loadStemLanesFromManifest (const juce::File& manifestFile);
     void importAudioFile (const juce::File& file);
@@ -258,6 +259,14 @@ private:
     juce::String mvsepInfoText { "MVSep: not checked yet" };
     juce::Time historyLastModified;
     juce::uint32 lastTrackLibraryPollMs = 0;
+    juce::uint32 lastSlowUiRefreshMs = 0;
+    bool transportButtonsInitialized = false;
+    bool lastTransportLoaded = false;
+    bool lastTransportBusy = false;
+    bool lastTransportLoopAvailable = false;
+    bool lastTransportPlaying = false;
+    double lastStyledSpeedRate = -1.0;
+    bool lastSpeedBusy = false;
     juce::uint32 lastHistoryPollMs = 0;
     juce::uint32 delayedTrackRefreshAtMs = 0;
     juce::Time runStartedAt;
