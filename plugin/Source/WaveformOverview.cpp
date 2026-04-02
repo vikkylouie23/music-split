@@ -25,8 +25,7 @@ void WaveformOverview::resized()
 void WaveformOverview::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    const auto waveformArea = showContainerChrome ? bounds.reduced (18.0f, 24.0f)
-                                                  : bounds.reduced (16.0f, 16.0f);
+    const auto waveformArea = getWaveformArea();
     const auto cornerSize = 20.0f;
 
     g.setColour (showContainerChrome ? Theme::panel() : Theme::panel());
@@ -278,18 +277,23 @@ void WaveformOverview::changeListenerCallback (juce::ChangeBroadcaster*)
     repaint();
 }
 
+juce::Rectangle<float> WaveformOverview::getWaveformArea() const
+{
+    const auto bounds = getLocalBounds().toFloat();
+    return showContainerChrome ? bounds.reduced (18.0f, 24.0f)
+                               : bounds.reduced (16.0f, 16.0f);
+}
+
 double WaveformOverview::positionToSeconds (float mouseX) const
 {
-    const auto waveformArea = showContainerChrome ? getLocalBounds().toFloat().reduced (18.0f, 24.0f)
-                                                  : getLocalBounds().toFloat().reduced (8.0f, 10.0f);
+    const auto waveformArea = getWaveformArea();
     const auto normalized = juce::jlimit (0.0f, 1.0f, (mouseX - waveformArea.getX()) / waveformArea.getWidth());
     return thumbnail.getTotalLength() * (double) normalized;
 }
 
 float WaveformOverview::secondsToPosition (double seconds) const
 {
-    const auto waveformArea = showContainerChrome ? getLocalBounds().toFloat().reduced (18.0f, 24.0f)
-                                                  : getLocalBounds().toFloat().reduced (8.0f, 10.0f);
+    const auto waveformArea = getWaveformArea();
     const auto safeDuration = juce::jmax (thumbnail.getTotalLength(), durationSeconds, 0.001);
     const auto normalized = juce::jlimit (0.0, 1.0, seconds / safeDuration);
     return waveformArea.getX() + waveformArea.getWidth() * (float) normalized;
@@ -363,8 +367,7 @@ void WaveformOverview::invalidateWaveformCache()
 
 juce::Rectangle<int> WaveformOverview::createPlayheadRepaintBounds (double seconds, double duration) const
 {
-    const auto waveformArea = showContainerChrome ? getLocalBounds().toFloat().reduced (18.0f, 24.0f)
-                                                  : getLocalBounds().toFloat().reduced (8.0f, 10.0f);
+    const auto waveformArea = getWaveformArea();
     const auto safeDuration = juce::jmax (thumbnail.getTotalLength(), duration, 0.001);
     const auto normalized = juce::jlimit (0.0, 1.0, seconds / safeDuration);
     const auto x = waveformArea.getX() + waveformArea.getWidth() * (float) normalized;

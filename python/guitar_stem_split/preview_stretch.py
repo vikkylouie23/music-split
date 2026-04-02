@@ -8,9 +8,23 @@ import numpy as np
 import soundfile as sf
 
 
+def load_audio_for_stretch(input_file: Path) -> tuple[np.ndarray, int]:
+    audio, sample_rate = librosa.load(input_file.as_posix(), sr=None, mono=False)
+    channels_first = np.asarray(audio, dtype=np.float32)
+
+    if channels_first.ndim == 1:
+        channels_first = channels_first[np.newaxis, :]
+    elif channels_first.ndim != 2:
+        raise ValueError(f"unsupported audio shape: {channels_first.shape!r}")
+
+    if channels_first.shape[-1] == 0:
+        raise ValueError("input audio was empty")
+
+    return np.ascontiguousarray(channels_first, dtype=np.float32), int(sample_rate)
+
+
 def stretch_audio(input_file: Path, output_file: Path, rate: float) -> None:
-    audio, sample_rate = sf.read(input_file.as_posix(), always_2d=True, dtype="float32")
-    channels_first = np.ascontiguousarray(audio.T, dtype=np.float32)
+    channels_first, sample_rate = load_audio_for_stretch(input_file)
 
     try:
         stretched = librosa.effects.time_stretch(channels_first, rate=rate)

@@ -840,6 +840,10 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         audioProcessor.getValueTreeState(), "outputGain", outputGainSlider);
     bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         audioProcessor.getValueTreeState(), "bypass", bypassToggle);
+    bypassToggle.onClick = [this]
+    {
+        applyStandalonePreviewGain();
+    };
     outputGainSlider.onValueChange = [this]
     {
         applyStandalonePreviewGain();
@@ -858,6 +862,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     refreshTransportButtons();
     refreshSpeedButtons();
     refreshUi();
+    lastPreviewBypassed = isStandalonePreviewBypassed();
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     realtimeStretchSource.setRate (selectedPlaybackRate);
     previewPlayer.setSource (&realtimeStretchSource);
@@ -1212,6 +1217,10 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
     }
 
     refreshPreviewState();
+
+    const auto bypassed = isStandalonePreviewBypassed();
+    if (bypassed != lastPreviewBypassed)
+        applyStandalonePreviewGain();
 
     if ((now - lastSlowUiRefreshMs) < 250u)
         return;
@@ -1971,6 +1980,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
         && loaded == lastTransportLoaded
         && previewStretchBusy == lastTransportBusy
         && loopAvailable == lastTransportLoopAvailable
+        && loopEnabled == lastTransportLoopEnabled
         && previewPlaybackActive == lastTransportPlaying)
         return;
 
@@ -1978,6 +1988,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
     lastTransportLoaded = loaded;
     lastTransportBusy = previewStretchBusy;
     lastTransportLoopAvailable = loopAvailable;
+    lastTransportLoopEnabled = loopEnabled;
     lastTransportPlaying = previewPlaybackActive;
 
     previewPlayButton.setEnabled (loaded && ! previewStretchBusy);
@@ -2334,9 +2345,21 @@ void GuitarStemSplitAudioProcessorEditor::clearStandalonePreviewFile()
     realtimeStretchSource.reset();
 }
 
+bool GuitarStemSplitAudioProcessorEditor::isStandalonePreviewBypassed() const
+{
+    if (auto* bypassValue = audioProcessor.getValueTreeState().getRawParameterValue ("bypass"))
+        return bypassValue->load() > 0.5f;
+
+    return bypassToggle.getToggleState();
+}
+
 void GuitarStemSplitAudioProcessorEditor::applyStandalonePreviewGain()
 {
-    previewPlayer.setGain (juce::Decibels::decibelsToGain ((float) outputGainSlider.getValue(), -60.0f));
+    lastPreviewBypassed = isStandalonePreviewBypassed();
+    const auto gain = lastPreviewBypassed
+                        ? 0.0f
+                        : juce::Decibels::decibelsToGain ((float) outputGainSlider.getValue(), -60.0f);
+    previewPlayer.setGain (gain);
 }
 
 std::vector<size_t> GuitarStemSplitAudioProcessorEditor::collectPitchPreservedStemIndicesForCurrentMonitorSelection() const

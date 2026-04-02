@@ -33,6 +33,7 @@ public:
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    juce::Rectangle<float> getWaveformArea() const;
     double positionToSeconds (float mouseX) const;
     float secondsToPosition (double seconds) const;
     juce::Path createWaveformPath (juce::Rectangle<float> area) const;

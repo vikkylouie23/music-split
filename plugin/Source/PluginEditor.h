@@ -141,6 +141,7 @@ private:
                                          std::vector<juce::File> stemPlaybackFiles,
                                          double timelinePositionSeconds,
                                          bool resumePlayback);
+    bool isStandalonePreviewBypassed() const;
     void applyStandalonePreviewGain();
     std::vector<size_t> collectPitchPreservedStemIndicesForCurrentMonitorSelection() const;
     bool currentMonitorSelectionNeedsPitchPreservedStems (double rate) const;
@@ -267,6 +268,7 @@ private:
     bool lastTransportLoaded = false;
     bool lastTransportBusy = false;
     bool lastTransportLoopAvailable = false;
+    bool lastTransportLoopEnabled = false;
     bool lastTransportPlaying = false;
     double lastStyledSpeedRate = -1.0;
     bool lastSpeedBusy = false;
@@ -282,6 +284,7 @@ private:
     bool previewAudioCallbackAttached = false;
     bool stemsMonitoringActive = false;
     bool previewPlaybackActive = false;
+    bool lastPreviewBypassed = false;
     double selectedPlaybackRate = 1.0;
     double requestedPlaybackRate = 1.0;
     bool previewStretchBusy = false;
