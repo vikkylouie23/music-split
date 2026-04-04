@@ -196,3 +196,52 @@ target_link_libraries(gss_realtime_stretch_smoke
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )
+
+add_executable(gss_editor_preview_diagnose
+  tools/gss_editor_preview_diagnose.cpp
+  plugin/Source/PluginEditor.cpp
+  plugin/Source/PluginEditor.h
+  plugin/Source/MacWindowStyling.h
+  plugin/Source/MacWindowStyling.mm
+  plugin/Source/PluginProcessor.cpp
+  plugin/Source/PluginProcessor.h
+  plugin/Source/RealtimeTimeStretchAudioSource.cpp
+  plugin/Source/RealtimeTimeStretchAudioSource.h
+  plugin/Source/SplitConfigurationDialog.cpp
+  plugin/Source/SplitConfigurationDialog.h
+  plugin/Source/BackendBridge.cpp
+  plugin/Source/BackendBridge.h
+  plugin/Source/Theme.cpp
+  plugin/Source/Theme.h
+  plugin/Source/StemLaneView.cpp
+  plugin/Source/StemLaneView.h
+  plugin/Source/TrackDatabase.cpp
+  plugin/Source/TrackDatabase.h
+  plugin/Source/WaveformOverview.cpp
+  plugin/Source/WaveformOverview.h
+)
+
+target_compile_definitions(gss_editor_preview_diagnose
+  PRIVATE
+    JucePlugin_Build_Standalone=1
+    JucePlugin_Name="Guitar Stem Split"
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
+    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
+    GSS_BUNDLED_BACKEND_RELATIVE="backend/python"
+    GSS_BUNDLED_MODELS_RELATIVE="backend/models"
+)
+
+target_link_libraries(gss_editor_preview_diagnose
+  PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_extra
+    juce::juce_dsp
+    gss_soundtouch
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)

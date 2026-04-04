@@ -37,18 +37,19 @@ public:
         g.drawRoundedRectangle (bounds, cornerSize, 1.0f);
 
         juce::Path icon;
-        auto iconArea = bounds.reduced (13.0f, 10.0f);
+        auto iconArea = bounds.reduced (juce::jmax (8.0f, bounds.getWidth() * 0.24f),
+                                        juce::jmax (7.0f, bounds.getHeight() * 0.30f));
         const auto centreY = iconArea.getCentreY();
-        const auto shaftStart = iconArea.getX() + 2.0f;
-        const auto shaftEnd = iconArea.getRight() - 7.0f;
+        const auto shaftStart = iconArea.getX() + 1.5f;
+        const auto shaftEnd = iconArea.getRight() - 5.0f;
         icon.startNewSubPath (shaftStart, centreY);
         icon.lineTo (shaftEnd, centreY);
-        icon.startNewSubPath (shaftEnd - 4.0f, centreY - 4.0f);
+        icon.startNewSubPath (shaftEnd - 3.5f, centreY - 3.5f);
         icon.lineTo (shaftEnd, centreY);
-        icon.lineTo (shaftEnd - 4.0f, centreY + 4.0f);
+        icon.lineTo (shaftEnd - 3.5f, centreY + 3.5f);
 
         g.setColour (Theme::accentSoft().withAlpha (dragFile.existsAsFile() ? 0.90f : 0.42f));
-        g.strokePath (icon, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (icon, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     void mouseDown (const juce::MouseEvent& event) override
@@ -99,7 +100,6 @@ void styleTrackButton (juce::TextButton& button, juce::Colour fill, juce::Colour
 
 StemLaneView::StemLaneView()
 {
-    setBufferedToImage (true);
     setOpaque (false);
     styleLaneLabel (stemNameLabel, 16.0f, Theme::text(), juce::Justification::centredLeft);
     styleLaneLabel (stemFileLabel, 12.5f, Theme::textMuted(), juce::Justification::centredLeft);
@@ -153,21 +153,28 @@ StemLaneView::~StemLaneView() = default;
 
 void StemLaneView::resized()
 {
-    auto bounds = getLocalBounds().reduced (20, 16);
-    auto leftColumn = bounds.removeFromLeft (224);
-    bounds.removeFromRight (10);
+    auto bounds = getLocalBounds().reduced (18, 12);
+    auto leftColumnWidth = juce::jmin (240, juce::jmax (188, bounds.getWidth() / 3));
+    auto leftColumn = bounds.removeFromLeft (leftColumnWidth);
+    bounds.removeFromLeft (12);
 
-    stemNameLabel.setBounds (leftColumn.removeFromTop (22));
-    leftColumn.removeFromTop (4);
-    stemFileLabel.setBounds (leftColumn.removeFromTop (18));
-    leftColumn.removeFromTop (6);
+    constexpr int titleHeight = 20;
+    constexpr int fileHeight = 16;
+    constexpr int buttonHeight = 26;
+    constexpr int buttonWidth = 44;
+    constexpr int compactGap = 4;
+    constexpr int controlGap = 8;
 
-    auto buttonRow = leftColumn.removeFromTop (34);
-    soloButton.setBounds (buttonRow.removeFromLeft (52));
-    buttonRow.removeFromLeft (8);
-    muteButton.setBounds (buttonRow.removeFromLeft (52));
-    buttonRow.removeFromLeft (8);
-    dragHandle->setBounds (buttonRow.removeFromLeft (52));
+    stemNameLabel.setBounds (leftColumn.removeFromTop (titleHeight));
+    leftColumn.removeFromTop (compactGap);
+    stemFileLabel.setBounds (leftColumn.removeFromTop (fileHeight));
+
+    auto buttonRow = leftColumn.removeFromBottom (buttonHeight);
+    soloButton.setBounds (buttonRow.removeFromLeft (buttonWidth));
+    buttonRow.removeFromLeft (controlGap);
+    muteButton.setBounds (buttonRow.removeFromLeft (buttonWidth));
+    buttonRow.removeFromLeft (controlGap);
+    dragHandle->setBounds (buttonRow.removeFromLeft (buttonWidth));
 
     waveformView.setBounds (bounds.reduced (0, 2));
 }

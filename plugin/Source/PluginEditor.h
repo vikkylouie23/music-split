@@ -19,6 +19,68 @@
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
 
+class SmoothListBox final : public juce::ListBox
+{
+public:
+    explicit SmoothListBox (const juce::String& componentName = {});
+
+    void setMacLikeScrollTuning (int verticalStepPixels,
+                                 float smoothPixelsPerUnit = 180.0f,
+                                 float animationResponseSeconds = 0.045f);
+    bool isScrollInFlight (juce::uint32 gracePeriodMs = 140) const noexcept;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+private:
+    void animateFrame (double timestampSeconds);
+    bool handleSmoothWheel (const juce::MouseEvent&, const juce::MouseWheelDetails&);
+    int getMaximumScrollY() const;
+    void applyAnimatedPosition (float yPixels);
+
+    float targetViewY = 0.0f;
+    int verticalStepPixels = 18;
+    float smoothPixelsPerUnit = 180.0f;
+    float animationResponseSeconds = 0.045f;
+    float animatedViewY = 0.0f;
+    double lastFrameTimestampSeconds = 0.0;
+    juce::uint32 lastInteractionMs = 0;
+    bool animationActive = false;
+    juce::VBlankAttachment vBlankAttachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SmoothListBox)
+};
+
+class SmoothViewport final : public juce::Viewport
+{
+public:
+    explicit SmoothViewport (const juce::String& componentName = {});
+
+    void setMacLikeScrollTuning (int verticalStepPixels,
+                                 int horizontalStepPixels = 20,
+                                 float smoothPixelsPerUnit = 180.0f,
+                                 float animationResponseSeconds = 0.043f);
+    bool isScrollInFlight (juce::uint32 gracePeriodMs = 140) const noexcept;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+private:
+    void animateFrame (double timestampSeconds);
+    bool handleSmoothWheel (const juce::MouseEvent&, const juce::MouseWheelDetails&);
+    int getMaximumScrollY() const;
+    void applyAnimatedPosition (float yPixels);
+
+    float targetViewY = 0.0f;
+    int horizontalStepPixels = 20;
+    int verticalStepPixels = 16;
+    float smoothPixelsPerUnit = 180.0f;
+    float animationResponseSeconds = 0.043f;
+    float animatedViewY = 0.0f;
+    double lastFrameTimestampSeconds = 0.0;
+    juce::uint32 lastInteractionMs = 0;
+    bool animationActive = false;
+    juce::VBlankAttachment vBlankAttachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SmoothViewport)
+};
+
 class SearchHeader final : public juce::Component
 {
 public:
@@ -234,8 +296,8 @@ private:
     juce::Slider outputGainSlider;
     juce::ProgressBar progressBar;
     SearchHeader searchHeader;
-    juce::ListBox trackListBox;
-    juce::Viewport stemsViewport;
+    SmoothListBox trackListBox { "trackListBox" };
+    SmoothViewport stemsViewport { "stemsViewport" };
     juce::Component stemsViewportContent;
 
     std::unique_ptr<juce::FileChooser> inputChooser;

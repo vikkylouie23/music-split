@@ -16,7 +16,10 @@ void StudioLookAndFeel::drawButtonBackground (juce::Graphics& g,
                                               bool shouldDrawButtonAsHighlighted,
                                               bool shouldDrawButtonAsDown)
 {
-    if (static_cast<bool> (button.getProperties().getWithDefault ("textOnlyButton", false)))
+    const auto isTextOnly = static_cast<bool> (button.getProperties().getWithDefault ("textOnlyButton", false));
+    const auto isEnabled = button.isEnabled();
+
+    if (isTextOnly)
         return;
 
     auto bounds = button.getLocalBounds().toFloat().reduced (1.0f);
@@ -36,9 +39,13 @@ void StudioLookAndFeel::drawButtonBackground (juce::Graphics& g,
     else if (isToggleOn)
         base = panelRaised().interpolatedWith (accent(), 0.08f);
 
+    if (! isEnabled)
+        base = base.interpolatedWith (panel(), isPrimary ? 0.68f : 0.56f).withMultipliedAlpha (0.74f);
+
     juce::Path shadowPath;
     shadowPath.addRoundedRectangle (bounds.translated (0.0f, isStemMini ? 1.0f : 2.0f), cornerSize);
-    juce::DropShadow ((isPrimary || isToggleOn ? accent() : juce::Colours::black).withAlpha ((isPrimary || isToggleOn) ? 0.07f : 0.10f),
+    juce::DropShadow ((isPrimary || isToggleOn ? accent() : juce::Colours::black).withAlpha (isEnabled ? ((isPrimary || isToggleOn) ? 0.07f : 0.10f)
+                                                                                                          : 0.04f),
                       isStemMini ? 8 : 10,
                       { 0, isStemMini ? 2 : 3 })
         .drawForPath (g, shadowPath);
@@ -52,7 +59,7 @@ void StudioLookAndFeel::drawButtonBackground (juce::Graphics& g,
         g.drawRoundedRectangle (bounds.reduced (1.0f), cornerSize - 1.0f, 1.0f);
     }
 
-    if (isPrimary || isToggleOn)
+    if ((isPrimary || isToggleOn) && isEnabled)
     {
         auto selectionWash = bounds.reduced (1.5f);
         g.setColour (accent().withAlpha (isPrimary ? 0.11f : 0.08f));
@@ -60,9 +67,10 @@ void StudioLookAndFeel::drawButtonBackground (juce::Graphics& g,
     }
 
     auto outlineBounds = button.getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour ((isPrimary || isToggleOn) ? focusRing().withAlpha (0.56f)
-                                           : isStemMini ? juce::Colours::white.withAlpha (0.08f)
-                                                        : hairline().withAlpha (0.64f));
+    g.setColour (! isEnabled ? hairline().withAlpha (0.28f)
+                             : (isPrimary || isToggleOn) ? focusRing().withAlpha (0.56f)
+                                                         : isStemMini ? juce::Colours::white.withAlpha (0.08f)
+                                                                      : hairline().withAlpha (0.64f));
     g.drawRoundedRectangle (outlineBounds, cornerSize, isPrimary ? 1.1f : 1.0f);
 }
 
@@ -91,6 +99,9 @@ void StudioLookAndFeel::drawButtonText (juce::Graphics& g,
     g.setFont (getTextButtonFont (button, bounds.getHeight()));
     auto textColour = button.findColour (button.getToggleState() ? juce::TextButton::textColourOnId
                                                                  : juce::TextButton::textColourOffId);
+    if (! button.isEnabled())
+        textColour = textColour.interpolatedWith (textMuted(), 0.55f).withMultipliedAlpha (0.50f);
+
     g.setColour (textColour.withMultipliedAlpha (static_cast<bool> (button.getProperties().getWithDefault ("stemMiniButton", false)) ? 1.0f : 0.98f));
     g.drawFittedText (button.getButtonText(),
                       bounds.reduced (static_cast<bool> (button.getProperties().getWithDefault ("stemMiniButton", false)) ? 4 : 8, 1),

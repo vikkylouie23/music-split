@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -16,6 +17,9 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void focusGained (FocusChangeType) override;
+    void focusLost (FocusChangeType) override;
 
     void setFile (const juce::File& file);
     void clear();
@@ -39,6 +43,8 @@ private:
     juce::Path createWaveformPath (juce::Rectangle<float> area) const;
     void invalidateWaveformCache();
     juce::Rectangle<int> createPlayheadRepaintBounds (double seconds, double duration) const;
+    void seekToSeconds (double seconds);
+    void publishKeyboardLoopRegion (double startSeconds, double endSeconds);
 
     juce::AudioFormatManager formatManager;
     juce::AudioThumbnailCache thumbnailCache;
@@ -64,6 +70,7 @@ private:
     mutable double cachedWaveformDuration = -1.0;
     mutable int cachedWaveformChannels = -1;
     mutable juce::Path cachedWaveformPath;
+    std::optional<double> keyboardLoopAnchorSeconds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformOverview)
 };

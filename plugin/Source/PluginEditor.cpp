@@ -7,6 +7,8 @@
 
 namespace
 {
+constexpr double previewRestartThresholdSeconds = 0.02;
+
 struct PreviewStretchRuntime
 {
     juce::File pythonExecutable;
@@ -36,6 +38,19 @@ void styleTabButton (juce::TextButton& button, bool active)
     const auto text = active ? Theme::text() : Theme::textMuted();
     styleButton (button, fill, text);
     button.setColour (juce::TextButton::buttonOnColourId, active ? Theme::panelRaised() : Theme::panel());
+}
+
+bool shouldRestartPreviewFromBeginning (double currentPositionSeconds, double lengthSeconds)
+{
+    return lengthSeconds > 0.0
+        && currentPositionSeconds >= juce::jmax (0.0, lengthSeconds - previewRestartThresholdSeconds);
+}
+
+void styleVerticalScrollBar (juce::ScrollBar& scrollBar, float thumbAlpha = 0.36f)
+{
+    scrollBar.setColour (juce::ScrollBar::thumbColourId, Theme::accentSoft().withAlpha (thumbAlpha));
+    scrollBar.setColour (juce::ScrollBar::trackColourId, Theme::panel().withAlpha (0.18f));
+    scrollBar.setColour (juce::ScrollBar::backgroundColourId, juce::Colours::transparentBlack);
 }
 
 juce::File getPreviewStretchResourcesDirectory()
@@ -268,7 +283,6 @@ class TrackListRowComponent final : public juce::Component
 public:
     TrackListRowComponent()
     {
-        setBufferedToImage (true);
         setInterceptsMouseClicks (false, true);
         moreButton.getProperties().set ("textOnlyButton", true);
         moreButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -295,12 +309,21 @@ public:
                  bool shouldShowSelected,
                  std::function<void(const juce::String&)> deleteHandler)
     {
+        const auto contentChanged = track.id != newTrack.id
+                                 || track.title != newTrack.title
+                                 || track.summary != newTrack.summary
+                                 || track.status != newTrack.status
+                                 || track.bpm != newTrack.bpm
+                                 || track.key != newTrack.key
+                                 || track.success != newTrack.success;
+        const auto selectionChanged = rowSelected != shouldShowSelected;
         track = newTrack;
         rowSelected = shouldShowSelected;
         onDeleteTrack = std::move (deleteHandler);
         moreButton.setColour (juce::TextButton::textColourOffId,
                               rowSelected ? Theme::text().withAlpha (0.78f) : Theme::textMuted().withAlpha (0.82f));
-        repaint();
+        if (contentChanged || selectionChanged)
+            repaint();
     }
 
     void paint (juce::Graphics& g) override
@@ -323,6 +346,226 @@ private:
 };
 
 } // namespace
+
+SmoothListBox::SmoothListBox (const juce::String& componentName)
+    : juce::ListBox (componentName),
+      vBlankAttachment (this, [this] (double timestampSeconds) { animateFrame (timestampSeconds); })
+{
+}
+
+void SmoothListBox::setMacLikeScrollTuning (int newVerticalStepPixels,
+                                            float newSmoothPixelsPerUnit,
+                                            float newAnimationResponseSeconds)
+{
+    verticalStepPixels = juce::jmax (6, newVerticalStepPixels);
+    smoothPixelsPerUnit = juce::jmax (60.0f, newSmoothPixelsPerUnit);
+    animationResponseSeconds = juce::jlimit (0.015f, 0.090f, newAnimationResponseSeconds);
+    getVerticalScrollBar().setSingleStepSize (verticalStepPixels);
+
+    if (auto* viewport = getViewport())
+        viewport->setSingleStepSizes (20, verticalStepPixels);
+}
+
+bool SmoothListBox::isScrollInFlight (juce::uint32 gracePeriodMs) const noexcept
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    return animationActive || (lastInteractionMs != 0 && (now - lastInteractionMs) < gracePeriodMs);
+}
+
+void SmoothListBox::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (handleSmoothWheel (e, wheel))
+        return;
+
+    juce::ListBox::mouseWheelMove (e, wheel);
+}
+
+void SmoothListBox::animateFrame (double timestampSeconds)
+{
+    if (! animationActive)
+        return;
+
+    auto* viewport = getViewport();
+    if (viewport == nullptr || viewport->getViewedComponent() == nullptr)
+    {
+        animationActive = false;
+        animatedViewY = 0.0f;
+        lastFrameTimestampSeconds = 0.0;
+        return;
+    }
+
+    targetViewY = juce::jlimit (0.0f, (float) getMaximumScrollY(), targetViewY);
+
+    const auto currentY = animatedViewY;
+    const auto delta = targetViewY - currentY;
+    const auto deltaMagnitude = std::abs (delta);
+
+    if (deltaMagnitude <= 0.35f)
+    {
+        animatedViewY = targetViewY;
+        applyAnimatedPosition (targetViewY);
+        animationActive = false;
+        animatedViewY = 0.0f;
+        lastFrameTimestampSeconds = 0.0;
+        return;
+    }
+
+    const auto dt = lastFrameTimestampSeconds > 0.0
+                      ? juce::jlimit (1.0 / 240.0, 1.0 / 24.0, timestampSeconds - lastFrameTimestampSeconds)
+                      : 1.0 / 120.0;
+    lastFrameTimestampSeconds = timestampSeconds;
+
+    const auto alpha = 1.0 - std::exp (-dt / (double) animationResponseSeconds);
+    animatedViewY = currentY + delta * (float) alpha;
+    applyAnimatedPosition (animatedViewY);
+}
+
+bool SmoothListBox::handleSmoothWheel (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (e.mods.isAltDown() || e.mods.isCtrlDown() || e.mods.isCommandDown())
+        return false;
+
+    if (std::abs (wheel.deltaY) < 0.0001f || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
+        return false;
+
+    if (getVerticalScrollBar().isVisible() == false)
+        return false;
+
+    const auto maxScrollY = getMaximumScrollY();
+    if (maxScrollY <= 0)
+        return false;
+
+    const auto currentTarget = animationActive
+                                 ? targetViewY
+                                 : (float) getViewport()->getViewPositionY();
+    animatedViewY = animationActive ? animatedViewY : currentTarget;
+    lastInteractionMs = juce::Time::getMillisecondCounter();
+    const auto pixelDelta = wheel.deltaY * (wheel.isSmooth ? smoothPixelsPerUnit
+                                                           : (float) verticalStepPixels * 10.0f);
+
+    targetViewY = juce::jlimit (0.0f, (float) maxScrollY, currentTarget - pixelDelta);
+    animationActive = true;
+    animateFrame (juce::Time::getMillisecondCounterHiRes() / 1000.0);
+    return true;
+}
+
+int SmoothListBox::getMaximumScrollY() const
+{
+    if (auto* viewport = getViewport())
+        if (auto* viewedComponent = viewport->getViewedComponent())
+            return juce::jmax (0, viewedComponent->getHeight() - viewport->getHeight());
+
+    return 0;
+}
+
+void SmoothListBox::applyAnimatedPosition (float yPixels)
+{
+    if (auto* viewport = getViewport())
+        viewport->setViewPosition (viewport->getViewPositionX(), juce::roundToInt (yPixels));
+}
+
+SmoothViewport::SmoothViewport (const juce::String& componentName)
+    : juce::Viewport (componentName),
+      vBlankAttachment (this, [this] (double timestampSeconds) { animateFrame (timestampSeconds); })
+{
+}
+
+void SmoothViewport::setMacLikeScrollTuning (int newVerticalStepPixels,
+                                             int newHorizontalStepPixels,
+                                             float newSmoothPixelsPerUnit,
+                                             float newAnimationResponseSeconds)
+{
+    verticalStepPixels = juce::jmax (6, newVerticalStepPixels);
+    horizontalStepPixels = juce::jmax (8, newHorizontalStepPixels);
+    smoothPixelsPerUnit = juce::jmax (60.0f, newSmoothPixelsPerUnit);
+    animationResponseSeconds = juce::jlimit (0.015f, 0.090f, newAnimationResponseSeconds);
+    setSingleStepSizes (horizontalStepPixels, verticalStepPixels);
+}
+
+bool SmoothViewport::isScrollInFlight (juce::uint32 gracePeriodMs) const noexcept
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    return animationActive || (lastInteractionMs != 0 && (now - lastInteractionMs) < gracePeriodMs);
+}
+
+void SmoothViewport::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (handleSmoothWheel (e, wheel))
+        return;
+
+    juce::Viewport::mouseWheelMove (e, wheel);
+}
+
+void SmoothViewport::animateFrame (double timestampSeconds)
+{
+    if (! animationActive)
+        return;
+
+    targetViewY = juce::jlimit (0.0f, (float) getMaximumScrollY(), targetViewY);
+
+    const auto currentY = animatedViewY;
+    const auto delta = targetViewY - currentY;
+    const auto deltaMagnitude = std::abs (delta);
+
+    if (deltaMagnitude <= 0.35f)
+    {
+        animatedViewY = targetViewY;
+        applyAnimatedPosition (targetViewY);
+        animationActive = false;
+        animatedViewY = 0.0f;
+        lastFrameTimestampSeconds = 0.0;
+        return;
+    }
+
+    const auto dt = lastFrameTimestampSeconds > 0.0
+                      ? juce::jlimit (1.0 / 240.0, 1.0 / 24.0, timestampSeconds - lastFrameTimestampSeconds)
+                      : 1.0 / 120.0;
+    lastFrameTimestampSeconds = timestampSeconds;
+
+    const auto alpha = 1.0 - std::exp (-dt / (double) animationResponseSeconds);
+    animatedViewY = currentY + delta * (float) alpha;
+    applyAnimatedPosition (animatedViewY);
+}
+
+bool SmoothViewport::handleSmoothWheel (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (e.mods.isAltDown() || e.mods.isCtrlDown() || e.mods.isCommandDown())
+        return false;
+
+    if (std::abs (wheel.deltaY) < 0.0001f || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
+        return false;
+
+    if (getViewedComponent() == nullptr)
+        return false;
+
+    const auto maxScrollY = getMaximumScrollY();
+    if (maxScrollY <= 0)
+        return false;
+
+    const auto currentTarget = animationActive ? targetViewY : (float) getViewPositionY();
+    animatedViewY = animationActive ? animatedViewY : currentTarget;
+    lastInteractionMs = juce::Time::getMillisecondCounter();
+    const auto pixelDelta = wheel.deltaY * (wheel.isSmooth ? smoothPixelsPerUnit
+                                                           : (float) verticalStepPixels * 10.0f);
+
+    targetViewY = juce::jlimit (0.0f, (float) maxScrollY, currentTarget - pixelDelta);
+    animationActive = true;
+    animateFrame (juce::Time::getMillisecondCounterHiRes() / 1000.0);
+    return true;
+}
+
+int SmoothViewport::getMaximumScrollY() const
+{
+    if (auto* viewedComponent = getViewedComponent())
+        return juce::jmax (0, viewedComponent->getHeight() - getViewHeight());
+
+    return 0;
+}
+
+void SmoothViewport::applyAnimatedPosition (float yPixels)
+{
+    setViewPosition (getViewPositionX(), juce::roundToInt (yPixels));
+}
 
 SearchHeader::SearchHeader()
 {
@@ -442,7 +685,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     inputPathLabel.setText ("No source file selected", juce::dontSendNotification);
     outputPathLabel.setText ("No export folder selected", juce::dontSendNotification);
     waveformMetaLabel.setText ("Original track preview", juce::dontSendNotification);
-    waveformHintLabel.setText ("Drop audio here, click the waveform to seek, and use Add Song to start a new split.", juce::dontSendNotification);
+    waveformHintLabel.setText ("Drop audio here, click or drag to seek, and use arrow keys plus [ ] for loop control.", juce::dontSendNotification);
     stemsTitleLabel.setText ("Stems multi-track view", juce::dontSendNotification);
     stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
     statusLabel.setText ("Ready for offline separation", juce::dontSendNotification);
@@ -512,18 +755,18 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     trackListBox.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     trackListBox.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
     trackListBox.setOutlineThickness (0);
+    trackListBox.setMacLikeScrollTuning (7, 154.0f, 0.024f);
     if (auto* viewport = trackListBox.getViewport())
     {
         auto& scrollBar = viewport->getVerticalScrollBar();
-        scrollBar.setColour (juce::ScrollBar::thumbColourId, Theme::accent().withAlpha (0.55f));
-        scrollBar.setColour (juce::ScrollBar::trackColourId, Theme::panel().brighter (0.06f));
-        scrollBar.setColour (juce::ScrollBar::backgroundColourId, Theme::panelAlt());
-        scrollBar.setSingleStepSize (18);
+        styleVerticalScrollBar (scrollBar, 0.34f);
     }
     addAndMakeVisible (trackListBox);
 
     stemsViewport.setViewedComponent (&stemsViewportContent, false);
     stemsViewport.setScrollBarsShown (true, false);
+    stemsViewport.setMacLikeScrollTuning (8, 16, 188.0f, 0.020f);
+    styleVerticalScrollBar (stemsViewport.getVerticalScrollBar(), 0.30f);
     addAndMakeVisible (stemsViewport);
 
     for (int i = 0; i < 6; ++i)
@@ -667,6 +910,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
             if (previewPlaybackActive)
             {
                 const auto currentPosition = getSynchronizedTimelinePositionSeconds();
+                audioProcessor.stopPreview();
                 previewTransport.stop();
                 stopStemMonitoring();
                 detachPreviewAudioCallbackIfNeeded();
@@ -678,11 +922,15 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
             }
             else
             {
+                const auto lengthSeconds = getCurrentPreviewLengthSeconds();
                 const auto startPosition = loopEnabled && loopEndSeconds > loopStartSeconds
                                              ? loopStartSeconds
+                                             : shouldRestartPreviewFromBeginning (masterTimelineSeconds, lengthSeconds)
+                                                 ? 0.0
                                              : masterTimelineSeconds;
                 setAllPreviewPositions (startPosition);
 
+                audioProcessor.stopPreview();
                 realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
                 attachPreviewAudioCallbackIfNeeded();
                 if (shouldMonitorStems())
@@ -702,6 +950,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     previewStopButton.onClick = [this]
     {
         const auto currentPosition = getSynchronizedTimelinePositionSeconds();
+        audioProcessor.stopPreview();
         previewTransport.stop();
         stopStemMonitoring();
         detachPreviewAudioCallbackIfNeeded();
@@ -868,7 +1117,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     previewPlayer.setSource (&realtimeStretchSource);
     outputGainSlider.onValueChange();
     configureStandaloneWindow();
-    startTimerHz (30);
+    startTimerHz (60);
 }
 
 GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
@@ -1208,7 +1457,9 @@ void GuitarStemSplitAudioProcessorEditor::resized()
 
 void GuitarStemSplitAudioProcessorEditor::timerCallback()
 {
-    configureStandaloneWindow();
+    if (! standaloneWindowConfigured)
+        configureStandaloneWindow();
+
     const auto now = juce::Time::getMillisecondCounter();
     if (delayedTrackRefreshAtMs != 0 && now >= delayedTrackRefreshAtMs)
     {
@@ -1222,7 +1473,10 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
     if (bypassed != lastPreviewBypassed)
         applyStandalonePreviewGain();
 
-    if ((now - lastSlowUiRefreshMs) < 250u)
+    const auto scrollInteractionActive = trackListBox.isScrollInFlight (180)
+                                      || stemsViewport.isScrollInFlight (180);
+
+    if ((now - lastSlowUiRefreshMs) < 250u || scrollInteractionActive)
         return;
 
     lastSlowUiRefreshMs = now;
@@ -1247,11 +1501,10 @@ void GuitarStemSplitAudioProcessorEditor::configureStandaloneWindow()
    #if JucePlugin_Build_Standalone
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
     {
-        applyMacWindowStyling (this);
-
         if (! standaloneWindowConfigured)
         {
             standaloneWindowConfigured = true;
+            applyMacWindowStyling (this);
             window->setName ({});
             window->setUsingNativeTitleBar (true);
             window->setResizable (true, true);
@@ -1263,8 +1516,6 @@ void GuitarStemSplitAudioProcessorEditor::configureStandaloneWindow()
             if (window->getWidth() < 1120 || window->getHeight() < 700)
                 window->setSize (1440, 900);
         }
-
-        window->setName ({});
     }
    #endif
 }
@@ -1582,9 +1833,10 @@ void GuitarStemSplitAudioProcessorEditor::showSplitConfigurationDialog()
     options.dialogBackgroundColour = juce::Colour (0xff1A1A1A);
     options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = false;
-    options.resizable = false;
+    options.resizable = true;
     options.componentToCentreAround = this;
-    options.launchAsync();
+    if (auto* dialogWindow = options.launchAsync())
+        dialogWindow->setResizeLimits (720, 620, 1200, 900);
 }
 
 void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const SplitConfiguration& configuration)
@@ -1899,7 +2151,18 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
     auto timelinePositionSeconds = getSynchronizedTimelinePositionSeconds();
     auto displayPositionSeconds = timelinePositionSeconds;
 
+    if (! shouldMonitorStems()
+        && previewPlaybackActive
+        && ! previewTransport.isPlaying()
+        && shouldRestartPreviewFromBeginning (timelinePositionSeconds, lengthSeconds))
+    {
+        previewPlaybackActive = false;
+        masterTimelineAnchorSeconds = lengthSeconds;
+        masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
+    }
+
     const auto previewRunning = previewPlaybackActive;
+    previewPlaybackActive = previewRunning;
 
     if (loopEnabled && loopEndSeconds > loopStartSeconds && previewRunning && timelinePositionSeconds >= loopEndSeconds)
     {
@@ -1922,7 +2185,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
         waveformMetaLabel.setText ("Original track | " + input.getFileName(), juce::dontSendNotification);
         waveformHintLabel.setText (
             dragActive ? "Release to import this file into the original-track preview."
-                       : "Click or drag across the waveform to reposition playback.",
+                       : "Click or drag to seek. Arrow keys seek, [ sets loop start, ] sets loop end, and Esc clears the loop.",
             juce::dontSendNotification
         );
     }
@@ -2031,8 +2294,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
     if (stemsBounds.isEmpty())
         return;
 
-    const auto laneHeight = 84;
-    const auto laneGap = 6;
+    const auto laneHeight = 102;
+    const auto laneGap = 8;
     auto contentWidth = juce::jmax (stemsViewport.getMaximumVisibleWidth(), stemsBounds.getWidth()) - 16;
     auto y = 0;
 
@@ -2258,6 +2521,15 @@ void GuitarStemSplitAudioProcessorEditor::importAudioFile (const juce::File& fil
     if (! file.existsAsFile())
         return;
 
+    audioProcessor.stopPreview();
+    previewTransport.stop();
+    stopStemMonitoring();
+    detachPreviewAudioCallbackIfNeeded();
+    previewPlaybackActive = false;
+    masterTimelineSeconds = 0.0;
+    masterTimelineAnchorSeconds = 0.0;
+    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
+
     audioProcessor.setSelectedInputFile (file);
     lastPreviewFile = file;
     originalWaveformView.setFile (file);
@@ -2332,6 +2604,7 @@ bool GuitarStemSplitAudioProcessorEditor::configureStemPlaybackFile (StemTrackSt
 
 void GuitarStemSplitAudioProcessorEditor::clearStandalonePreviewFile()
 {
+    audioProcessor.stopPreview();
     previewTransport.stop();
     detachPreviewAudioCallbackIfNeeded();
     previewTransport.setSource (nullptr);
@@ -2356,9 +2629,8 @@ bool GuitarStemSplitAudioProcessorEditor::isStandalonePreviewBypassed() const
 void GuitarStemSplitAudioProcessorEditor::applyStandalonePreviewGain()
 {
     lastPreviewBypassed = isStandalonePreviewBypassed();
-    const auto gain = lastPreviewBypassed
-                        ? 0.0f
-                        : juce::Decibels::decibelsToGain ((float) outputGainSlider.getValue(), -60.0f);
+    // Keep standalone preview audible even if the processor bypass state was saved on.
+    const auto gain = juce::Decibels::decibelsToGain ((float) outputGainSlider.getValue(), -60.0f);
     previewPlayer.setGain (gain);
 }
 
@@ -2506,6 +2778,7 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
     previewStretchBusy = false;
     selectedPlaybackRate = clampedRate;
     requestedPlaybackRate = clampedRate;
+
     realtimeStretchSource.setRate (clampedRate);
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     setAllPreviewPositions (currentPosition);
@@ -2523,6 +2796,7 @@ void GuitarStemSplitAudioProcessorEditor::applyPitchPreservedPreviewRate (double
                                                                           double timelinePositionSeconds,
                                                                           bool resumePlayback)
 {
+    audioProcessor.stopPreview();
     previewTransport.stop();
     stopStemMonitoring();
     detachPreviewAudioCallbackIfNeeded();

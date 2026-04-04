@@ -10,6 +10,8 @@ WaveformOverview::WaveformOverview()
     formatManager.registerBasicFormats();
     thumbnail.addChangeListener (this);
     setOpaque (false);
+    setWantsKeyboardFocus (true);
+    setMouseClickGrabsKeyboardFocus (true);
 }
 
 WaveformOverview::~WaveformOverview()
@@ -67,6 +69,12 @@ void WaveformOverview::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (startX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight()));
             g.fillRect (juce::Rectangle<float> (endX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight()));
         }
+        else if (keyboardLoopAnchorSeconds.has_value())
+        {
+            const auto anchorX = secondsToPosition (*keyboardLoopAnchorSeconds);
+            g.setColour (Theme::accentSoft().withAlpha (0.72f));
+            g.fillRect (juce::Rectangle<float> (anchorX - 1.0f, waveformArea.getY(), 2.0f, waveformArea.getHeight()));
+        }
 
         const auto safeDuration = juce::jmax (thumbnail.getTotalLength(), durationSeconds, 0.001);
         const auto normalized = juce::jlimit (0.0, 1.0, playheadSeconds / safeDuration);
@@ -99,6 +107,12 @@ void WaveformOverview::paint (juce::Graphics& g)
         g.setColour (Theme::hairline().withAlpha (0.64f));
         g.drawRoundedRectangle (bounds.reduced (1.0f), 14.0f, 1.0f);
     }
+
+    if (hasKeyboardFocus (true))
+    {
+        g.setColour (Theme::focusRing().withAlpha (0.76f));
+        g.drawRoundedRectangle (bounds.reduced (2.0f), cornerSize - 2.0f, 1.4f);
+    }
 }
 
 void WaveformOverview::setShowOutline (bool shouldShow)
@@ -112,9 +126,11 @@ void WaveformOverview::setShowOutline (bool shouldShow)
 
 void WaveformOverview::mouseDown (const juce::MouseEvent& event)
 {
+    grabKeyboardFocus();
     mouseDownX = event.position.x;
     selectionAnchorX = event.position.x;
     isSelectingRegion = false;
+    keyboardLoopAnchorSeconds.reset();
 }
 
 void WaveformOverview::mouseDrag (const juce::MouseEvent& event)
@@ -136,6 +152,87 @@ void WaveformOverview::mouseDrag (const juce::MouseEvent& event)
     if (onLoopRegionChanged != nullptr)
         onLoopRegionChanged (loopStartSeconds, loopEndSeconds);
 
+    repaint();
+}
+
+bool WaveformOverview::keyPressed (const juce::KeyPress& key)
+{
+    if (thumbnail.getTotalLength() <= 0.0)
+        return false;
+
+    const auto safeDuration = juce::jmax (thumbnail.getTotalLength(), durationSeconds, 0.001);
+    const auto currentSeconds = juce::jlimit (0.0, safeDuration, playheadSeconds);
+    auto seekStepSeconds = 1.0;
+
+    if (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
+        seekStepSeconds = 10.0;
+    else if (key.getModifiers().isShiftDown())
+        seekStepSeconds = 5.0;
+
+    const auto keyCode = key.getKeyCode();
+
+    if (keyCode == juce::KeyPress::leftKey)
+    {
+        seekToSeconds (currentSeconds - seekStepSeconds);
+        return true;
+    }
+
+    if (keyCode == juce::KeyPress::rightKey)
+    {
+        seekToSeconds (currentSeconds + seekStepSeconds);
+        return true;
+    }
+
+    if (keyCode == juce::KeyPress::homeKey)
+    {
+        seekToSeconds (0.0);
+        return true;
+    }
+
+    if (keyCode == juce::KeyPress::endKey)
+    {
+        seekToSeconds (safeDuration);
+        return true;
+    }
+
+    if (keyCode == juce::KeyPress::escapeKey)
+    {
+        keyboardLoopAnchorSeconds.reset();
+        clearLoopRegion();
+        if (onLoopRegionChanged != nullptr)
+            onLoopRegionChanged (0.0, 0.0);
+        return true;
+    }
+
+    const auto character = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+
+    if (character == '[' || character == 'i')
+    {
+        keyboardLoopAnchorSeconds = currentSeconds;
+        repaint();
+        return true;
+    }
+
+    if (character == ']' || character == 'o')
+    {
+        if (! keyboardLoopAnchorSeconds.has_value())
+            return false;
+
+        publishKeyboardLoopRegion (*keyboardLoopAnchorSeconds, currentSeconds);
+        keyboardLoopAnchorSeconds.reset();
+        return true;
+    }
+
+    return false;
+}
+
+void WaveformOverview::focusGained (FocusChangeType)
+{
+    repaint();
+}
+
+void WaveformOverview::focusLost (FocusChangeType)
+{
     repaint();
 }
 
@@ -178,6 +275,7 @@ void WaveformOverview::setFile (const juce::File& file)
     currentFile = file;
     playheadSeconds = 0.0;
     durationSeconds = 0.0;
+    keyboardLoopAnchorSeconds.reset();
 
     if (currentFile.existsAsFile())
         thumbnail.setSource (new juce::FileInputSource (currentFile));
@@ -193,6 +291,7 @@ void WaveformOverview::clear()
     currentFile = juce::File();
     playheadSeconds = 0.0;
     durationSeconds = 0.0;
+    keyboardLoopAnchorSeconds.reset();
     thumbnail.clear();
     invalidateWaveformCache();
     repaint();
@@ -209,10 +308,17 @@ void WaveformOverview::setDragActive (bool shouldHighlight)
 
 void WaveformOverview::setPlayheadSeconds (double seconds, double newDurationSeconds)
 {
+    const auto resolvedSeconds = juce::jmax (0.0, seconds);
+    const auto resolvedDuration = juce::jmax (newDurationSeconds, thumbnail.getTotalLength());
     const auto oldSeconds = playheadSeconds;
     const auto oldDuration = durationSeconds;
-    playheadSeconds = juce::jmax (0.0, seconds);
-    durationSeconds = juce::jmax (newDurationSeconds, thumbnail.getTotalLength());
+
+    if (std::abs (oldSeconds - resolvedSeconds) <= 0.0001
+        && std::abs (oldDuration - resolvedDuration) <= 0.0001)
+        return;
+
+    playheadSeconds = resolvedSeconds;
+    durationSeconds = resolvedDuration;
 
     if (thumbnail.getTotalLength() <= 0.0
         || std::abs (durationSeconds - oldDuration) > 0.001)
@@ -228,13 +334,33 @@ void WaveformOverview::setPlayheadSeconds (double seconds, double newDurationSec
 
 void WaveformOverview::setLoopRegion (double startSeconds, double endSeconds)
 {
-    loopStartSeconds = juce::jmax (0.0, juce::jmin (startSeconds, endSeconds));
-    loopEndSeconds = juce::jmax (loopStartSeconds, juce::jmax (startSeconds, endSeconds));
+    const auto hadKeyboardAnchor = keyboardLoopAnchorSeconds.has_value();
+    keyboardLoopAnchorSeconds.reset();
+
+    const auto newLoopStart = juce::jmax (0.0, juce::jmin (startSeconds, endSeconds));
+    const auto newLoopEnd = juce::jmax (newLoopStart, juce::jmax (startSeconds, endSeconds));
+
+    if (! hadKeyboardAnchor
+        && std::abs (loopStartSeconds - newLoopStart) <= 0.0001
+        && std::abs (loopEndSeconds - newLoopEnd) <= 0.0001)
+        return;
+
+    loopStartSeconds = newLoopStart;
+    loopEndSeconds = newLoopEnd;
     repaint();
 }
 
 void WaveformOverview::clearLoopRegion()
 {
+    const auto hadKeyboardAnchor = keyboardLoopAnchorSeconds.has_value();
+    keyboardLoopAnchorSeconds.reset();
+
+    if (! hadKeyboardAnchor
+        && loopStartSeconds <= 0.0
+        && loopEndSeconds <= 0.0
+        && ! isSelectingRegion)
+        return;
+
     loopStartSeconds = 0.0;
     loopEndSeconds = 0.0;
     isSelectingRegion = false;
@@ -375,4 +501,29 @@ juce::Rectangle<int> WaveformOverview::createPlayheadRepaintBounds (double secon
                                  (int) std::floor (waveformArea.getY() - 10.0f),
                                  20,
                                  (int) std::ceil (waveformArea.getHeight() + 20.0f));
+}
+
+void WaveformOverview::seekToSeconds (double seconds)
+{
+    const auto safeDuration = juce::jmax (thumbnail.getTotalLength(), durationSeconds, 0.001);
+    const auto clampedSeconds = juce::jlimit (0.0, safeDuration, seconds);
+
+    if (onSeekRequested != nullptr)
+        onSeekRequested (clampedSeconds);
+}
+
+void WaveformOverview::publishKeyboardLoopRegion (double startSeconds, double endSeconds)
+{
+    loopStartSeconds = juce::jmax (0.0, juce::jmin (startSeconds, endSeconds));
+    loopEndSeconds = juce::jmax (loopStartSeconds, juce::jmax (startSeconds, endSeconds));
+    isSelectingRegion = false;
+
+    if (std::abs (loopEndSeconds - loopStartSeconds) < 0.05)
+        loopEndSeconds = juce::jmin (juce::jmax (thumbnail.getTotalLength(), durationSeconds, 0.001),
+                                     loopStartSeconds + 1.0);
+
+    if (onLoopRegionChanged != nullptr)
+        onLoopRegionChanged (loopStartSeconds, loopEndSeconds);
+
+    repaint();
 }
