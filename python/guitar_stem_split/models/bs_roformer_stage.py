@@ -9,6 +9,7 @@ from typing import Any
 
 from ..audio_io import load_audio, save_audio
 from ..config import AppConfig, RuntimeOptions
+from ..devices import resolve_device
 from ..logger import SessionLogger
 from ..status import StatusReporter
 from .stem_separator import StemSeparationResult, requires_lossless_processing_stems
@@ -147,11 +148,9 @@ class BSRoformerStage:
         if self.runtime.device != "auto":
             return False
 
-        import torch
-
-        has_cuda = torch.cuda.is_available()
-        has_mps = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
-        return not has_cuda and has_mps
+        # The external MSST runner is only reliable on CUDA; when "auto" would
+        # pick MPS, fall back to CPU instead.
+        return resolve_device("auto") == "mps"
 
     def _prepare_input_folder(self, input_file: Path, input_dir: Path) -> Path:
         input_dir.mkdir(parents=True, exist_ok=True)

@@ -21,7 +21,6 @@ class ModelConfig:
     bs_roformer_repo_dir: Path = field(default_factory=lambda: repo_root() / "third_party" / "Music-Source-Separation-Training")
     bs_roformer_config_path: Path = field(default_factory=lambda: repo_root() / "models" / "bs_roformer" / "bs_roformer.yaml")
     bs_roformer_checkpoint: Path = field(default_factory=lambda: repo_root() / "models" / "bs_roformer" / "bs_roformer.ckpt")
-    mel_band_roformer_guitar_dir: Path = field(default_factory=lambda: repo_root() / "models" / "mel_band_roformer_guitar")
     mel_band_roformer_guitar_config_path: Path = field(
         default_factory=lambda: repo_root() / "models" / "mel_band_roformer_guitar" / "config_guitar_becruily.yaml"
     )
@@ -44,13 +43,11 @@ class ModelConfig:
     mvsep_lead_rhythm_model_type: int = 0
     mvsep_poll_interval_seconds: int = 8
     mvsep_max_polls: int = 180
-    mp3_bitrate_kbps: int = 192
     sample_rate: int = 44_100
     demucs_overlap: float = 0.25
     demucs_segment_seconds: float = 12.0
     bandsplit_fft_size: int = 2048
     bandsplit_hop_length: int = 512
-    bandsplit_chunk_seconds: float = 10.0
 
 
 @dataclass
@@ -68,6 +65,5 @@ class RuntimeOptions:
 
 @dataclass
 class AppConfig:
-    root_dir: Path = field(default_factory=repo_root)
     model: ModelConfig = field(default_factory=ModelConfig)
     stems: tuple[str, ...] = DEFAULT_STEMS

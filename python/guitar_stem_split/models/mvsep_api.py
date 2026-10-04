@@ -232,7 +232,10 @@ class MvsepLeadRhythmClient:
             return result
 
         if len(files) == 2:
-            return {"lead_guitar": files[0], "rhythm_guitar": files[1]}
+            # Names are the only lead/rhythm signal left; sort so the mapping is
+            # at least deterministic instead of trusting API list order.
+            first, second = sorted(files, key=lambda item: str(item.get("download", "")))
+            return {"lead_guitar": first, "rhythm_guitar": second}
 
         raise RuntimeError(
             "Unable to identify lead/rhythm files in MVSep response. "

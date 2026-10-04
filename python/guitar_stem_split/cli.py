@@ -21,6 +21,53 @@ DEFAULT_GUITAR_SPLITTER = "local"
 DEFAULT_PROCESS_MODE = "stems-only"
 
 
+def _append_run_history(
+    args: argparse.Namespace,
+    *,
+    runtime: RuntimeOptions,
+    process_mode: str,
+    guitar_splitter: str,
+    success: bool,
+    summary: str,
+    manifest: dict | None = None,
+    export_summary: dict | None = None,
+    error: str | None = None,
+) -> None:
+    input_path = args.input.resolve()
+    entry: dict[str, object] = {
+        "success": success,
+        "input_file": input_path.as_posix(),
+        "input_md5": compute_file_md5(input_path),
+        "output_dir": args.output.resolve().as_posix(),
+        "log_file": args.log_file.resolve().as_posix() if args.log_file else "",
+        "manifest_file": "",
+        "guitar_splitter": guitar_splitter,
+        "process_mode": process_mode,
+        "output_format": args.output_format,
+        "mp3_bitrate_kbps": args.mp3_bitrate,
+        "summary": summary,
+    }
+
+    if success:
+        manifest_path = args.manifest_file.resolve() if args.manifest_file else args.output.resolve() / "manifest.json"
+        entry["manifest_file"] = manifest_path.as_posix() if runtime.write_manifest else ""
+        entry["manifest"] = manifest
+        entry.update(export_summary or {})
+    else:
+        entry.update(
+            {
+                "error": error or "",
+                "export_records": [],
+                "export_count": 0,
+                "stem_count": 0,
+                "guitar_detail_count": 0,
+                "guitar_split_hash": "",
+            }
+        )
+
+    append_history_entry(entry)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="guitar-stem-split", description="Offline guitar source separation backend.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -170,26 +217,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             logger.log("Separation completed successfully.")
             try:
-                input_md5 = compute_file_md5(args.input.resolve())
                 export_summary = summarize_manifest_exports(manifest)
-                append_history_entry(
-                    {
-                        "success": True,
-                        "input_file": args.input.resolve().as_posix(),
-                        "input_md5": input_md5,
-                        "output_dir": args.output.resolve().as_posix(),
-                        "log_file": args.log_file.resolve().as_posix() if args.log_file else "",
-                        "manifest_file": (args.manifest_file.resolve() if args.manifest_file else args.output.resolve() / "manifest.json").as_posix()
-                        if runtime.write_manifest
-                        else "",
-                        "guitar_splitter": resolved_guitar_splitter,
-                        "process_mode": resolved_process_mode,
-                        "output_format": args.output_format,
-                        "mp3_bitrate_kbps": args.mp3_bitrate,
-                        "summary": f"{resolved_process_mode} / {resolved_guitar_splitter} / {args.output_format} / {export_summary['export_count']} files",
-                        "manifest": manifest,
-                        **export_summary,
-                    }
+                _append_run_history(
+                    args,
+                    runtime=runtime,
+                    process_mode=resolved_process_mode,
+                    guitar_splitter=resolved_guitar_splitter,
+                    success=True,
+                    summary=f"{resolved_process_mode} / {resolved_guitar_splitter} / {args.output_format} / {export_summary['export_count']} files",
+                    manifest=manifest,
+                    export_summary=export_summary,
                 )
             except Exception as history_exc:
                 logger.log(f"History write skipped: {history_exc}")
@@ -198,27 +235,14 @@ def main(argv: list[str] | None = None) -> int:
             logger.log(f"Separation failed: {exc}")
             logger.log(traceback.format_exc())
             try:
-                input_md5 = compute_file_md5(args.input.resolve())
-                append_history_entry(
-                    {
-                        "success": False,
-                        "input_file": args.input.resolve().as_posix(),
-                        "input_md5": input_md5,
-                        "output_dir": args.output.resolve().as_posix(),
-                        "log_file": args.log_file.resolve().as_posix() if args.log_file else "",
-                        "manifest_file": "",
-                        "guitar_splitter": resolved_guitar_splitter,
-                        "process_mode": resolved_process_mode,
-                        "output_format": args.output_format,
-                        "mp3_bitrate_kbps": args.mp3_bitrate,
-                        "summary": f"FAILED: {exc}",
-                        "error": str(exc),
-                        "export_records": [],
-                        "export_count": 0,
-                        "stem_count": 0,
-                        "guitar_detail_count": 0,
-                        "guitar_split_hash": "",
-                    }
+                _append_run_history(
+                    args,
+                    runtime=runtime,
+                    process_mode=resolved_process_mode,
+                    guitar_splitter=resolved_guitar_splitter,
+                    success=False,
+                    summary=f"FAILED: {exc}",
+                    error=str(exc),
                 )
             except Exception as history_exc:
                 logger.log(f"History write skipped after failure: {history_exc}")

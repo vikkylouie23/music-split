@@ -55,8 +55,3 @@ def save_audio(path: Path, audio: torch.Tensor, sample_rate: int, mp3_bitrate_kb
 
     subtype = "PCM_24" if suffix == ".flac" else "FLOAT"
     sf.write(path.as_posix(), audio.transpose(0, 1).numpy(), sample_rate, subtype=subtype)
-
-
-def save_silent_stem(path: Path, num_frames: int, sample_rate: int, mp3_bitrate_kbps: int = 192) -> None:
-    audio = torch.zeros(2, num_frames, dtype=torch.float32)
-    save_audio(path, audio, sample_rate, mp3_bitrate_kbps)

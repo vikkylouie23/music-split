@@ -1,6 +1,9 @@
 #include "TrackDatabase.h"
 
 #include <algorithm>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace
 {
@@ -20,6 +23,65 @@ juce::File getApplicationSupportStateDirectory()
         .getChildFile ("Library")
         .getChildFile ("Application Support")
         .getChildFile ("Guitar Stem Split");
+}
+
+// Cross-process lock shared with the Python backend's history writer, which
+// flocks the same "<history>.json.lock" sibling file.
+class ScopedHistoryLock
+{
+public:
+    explicit ScopedHistoryLock (const juce::File& historyFile)
+    {
+        auto lockPath = historyFile.getParentDirectory()
+                            .getChildFile (historyFile.getFileName() + ".lock");
+        lockPath.getParentDirectory().createDirectory();
+        fd = ::open (lockPath.getFullPathName().toRawUTF8(), O_RDWR | O_CREAT, 0644);
+        if (fd < 0)
+            return;
+
+        for (int attempt = 0; attempt < 40; ++attempt)
+        {
+            if (::flock (fd, LOCK_EX | LOCK_NB) == 0)
+            {
+                locked = true;
+                return;
+            }
+            juce::Thread::sleep (50);
+        }
+        // Proceed unlocked rather than blocking the message thread forever.
+    }
+
+    ~ScopedHistoryLock()
+    {
+        if (fd >= 0)
+        {
+            if (locked)
+                ::flock (fd, LOCK_UN);
+            ::close (fd);
+        }
+    }
+
+    bool isLocked() const noexcept { return locked; }
+
+private:
+    int fd = -1;
+    bool locked = false;
+};
+
+bool writeHistoryAtomically (const juce::File& target, const juce::String& text)
+{
+    auto temp = target.getParentDirectory()
+                    .getChildFile (target.getFileName() + "." + juce::Uuid().toString().substring (0, 8) + ".tmp");
+    if (! temp.replaceWithText (text))
+        return false;
+
+    if (! temp.moveFileTo (target))
+    {
+        temp.deleteFile();
+        return false;
+    }
+
+    return true;
 }
 } // namespace
 
@@ -85,6 +147,8 @@ bool TrackDatabase::deleteTrackById (const juce::String& trackId)
     if (! historyFile.existsAsFile())
         return false;
 
+    const ScopedHistoryLock historyLock (historyFile);
+
     const auto parsed = juce::JSON::parse (historyFile.loadFileAsString());
     auto* array = parsed.getArray();
     if (array == nullptr)
@@ -110,7 +174,7 @@ bool TrackDatabase::deleteTrackById (const juce::String& trackId)
         return false;
 
     historyFile.getParentDirectory().createDirectory();
-    if (! historyFile.replaceWithText (juce::JSON::toString (juce::var (filtered), true)))
+    if (! writeHistoryAtomically (historyFile, juce::JSON::toString (juce::var (filtered), true)))
         return false;
 
     historyLastModified = {};

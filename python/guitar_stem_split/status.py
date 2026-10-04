@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -54,9 +56,13 @@ class StatusReporter:
             summary=summary,
         )
         self.status_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.status_file.with_suffix(self.status_file.suffix + ".tmp")
+        # MVSep download workers call this from multiple threads; a unique tmp
+        # name keeps concurrent writers from clobbering each other's partial file.
+        tmp = self.status_file.with_name(
+            f"{self.status_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
         tmp.write_text(json.dumps(asdict(payload), indent=2), encoding="utf-8")
-        tmp.replace(self.status_file)
+        os.replace(tmp, self.status_file)
 
         if self.log_file is not None:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)

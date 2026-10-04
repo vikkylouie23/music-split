@@ -7,6 +7,7 @@ from pathlib import Path
 import torch
 from ..audio_io import save_audio
 from ..config import AppConfig, RuntimeOptions
+from ..devices import resolve_device
 from ..status import StatusReporter
 from .stem_separator import StemSeparationResult, requires_lossless_processing_stems
 
@@ -18,18 +19,7 @@ class DemucsStage:
         self.reporter = reporter
 
     def _resolve_device(self) -> str:
-        if self.runtime.device != "auto":
-            return self.runtime.device
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                return "cuda"
-            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-                return "mps"
-        except Exception:
-            pass
-        return "cpu"
+        return resolve_device(self.runtime.device)
 
     def separate(self, input_file: Path, output_dir: Path) -> StemSeparationResult:
         output_dir.mkdir(parents=True, exist_ok=True)

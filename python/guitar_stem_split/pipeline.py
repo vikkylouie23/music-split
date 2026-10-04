@@ -12,6 +12,7 @@ import torch
 
 from .audio_io import load_audio, save_audio
 from .config import AppConfig, RuntimeOptions, SUPPORTED_INPUT_SUFFIXES
+from .devices import resolve_device
 from .history import history_file
 from .logger import SessionLogger
 from .mid_side import encode_mid_side, stereo_width
@@ -72,16 +73,6 @@ def estimate_track_metadata(input_file: Path, logger: SessionLogger) -> dict[str
         return {"bpm": "", "key": ""}
 
 
-def resolve_device(runtime: RuntimeOptions) -> str:
-    if runtime.device != "auto":
-        return runtime.device
-    if torch.cuda.is_available():
-        return "cuda"
-    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
-
-
 def resolve_local_guitar_source(
     input_file: Path,
     stems: dict[str, Path],
@@ -124,7 +115,6 @@ def run_pipeline(
     preset = resolve_preset(runtime.one_click_preset)
     config.model.demucs_overlap = preset.demucs_overlap
     config.model.demucs_segment_seconds = preset.demucs_segment_seconds
-    config.model.bandsplit_chunk_seconds = preset.bandsplit_chunk_seconds
 
     device = resolve_device(runtime)
 
@@ -138,6 +128,13 @@ def run_pipeline(
     processing_stems: dict[str, Path] = {}
     guitar_detail_metadata: dict[str, object] = {"provider": "local-bandsplit", "applied": False}
     guitar_detail: dict[str, Path] = {}
+
+    def run_local_guitar_split(reason: str) -> None:
+        nonlocal guitar_detail, guitar_detail_metadata
+        band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
+        guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
+        guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
+        guitar_detail_metadata = {"provider": "local-bandsplit", "applied": True, "reason": reason}
 
     should_run_demucs = runtime.process_mode in {"full", "stems-only"} or (
         runtime.process_mode == "guitar-only" and runtime.guitar_splitter == "local"
@@ -164,36 +161,15 @@ def run_pipeline(
                     guitar_detail_metadata = dict(mvsep_result["metadata"])
                     logger.log(f"MVSep guitar split complete. Hash={guitar_detail_metadata.get('hash')}")
                 else:
-                    band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
-                    guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
-                    guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
-                    guitar_detail_metadata = {
-                        "provider": "local-bandsplit",
-                        "applied": True,
-                        "reason": "mvsep unavailable; used local fallback",
-                    }
+                    run_local_guitar_split("mvsep unavailable; used local fallback")
                     logger.log("MVSep unavailable, used local guitar split fallback.")
             except Exception as exc:
                 if runtime.guitar_splitter == "mvsep":
                     raise
-                band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
-                guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
-                guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
-                guitar_detail_metadata = {
-                    "provider": "local-bandsplit",
-                    "applied": True,
-                    "reason": f"mvsep failed; used local fallback: {exc}",
-                }
+                run_local_guitar_split(f"mvsep failed; used local fallback: {exc}")
                 logger.log(f"MVSep failed, fell back to local guitar split: {exc}")
         else:
-            band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
-            guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
-            guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
-            guitar_detail_metadata = {
-                "provider": "local-bandsplit",
-                "applied": True,
-                "reason": "guitar splitter forced to local",
-            }
+            run_local_guitar_split("guitar splitter forced to local")
             logger.log("Guitar splitter forced to local.")
 
     if runtime.export_mid_side_debug and "guitar" in stems:

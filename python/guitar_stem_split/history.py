@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+try:
+    import fcntl
+except ImportError:  # non-POSIX fallback; the app ships macOS-only today
+    fcntl = None  # type: ignore[assignment]
 
 
 def state_dir() -> Path:
@@ -20,14 +27,33 @@ def legacy_history_file() -> Path:
     return Path.home() / ".guitar_stem_split" / "history.json"
 
 
-def resolve_history_file() -> Path:
-    new_file = history_file()
-    old_file = legacy_history_file()
-    if new_file.exists():
-        return new_file
-    if old_file.exists():
-        return old_file
-    return new_file
+def history_lock_file(target: Path) -> Path:
+    return target.with_name(target.name + ".lock")
+
+
+@contextmanager
+def _history_lock(target: Path, timeout_seconds: float = 5.0) -> Iterator[None]:
+    """Cross-process lock shared with the standalone app's TrackDatabase."""
+    if fcntl is None:
+        yield
+        return
+
+    lock_path = history_lock_file(target)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as handle:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out waiting for the history lock: {lock_path}")
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def migrate_legacy_history_if_needed() -> Path:
@@ -49,26 +75,30 @@ def append_history_entry(entry: dict[str, Any], max_entries: int = 30) -> None:
     target = migrate_legacy_history_if_needed()
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    if target.exists():
-        try:
-            current = json.loads(target.read_text(encoding="utf-8"))
-            if not isinstance(current, list):
+    with _history_lock(target):
+        if target.exists():
+            try:
+                current = json.loads(target.read_text(encoding="utf-8"))
+                if not isinstance(current, list):
+                    current = []
+            except Exception:
                 current = []
-        except Exception:
+        else:
             current = []
-    else:
-        current = []
 
-    current.insert(
-        0,
-        {
-            "id": uuid.uuid4().hex,
-            "created_at": time.time(),
-            **entry,
-        },
-    )
-    current = current[:max_entries]
-    target.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+        current.insert(
+            0,
+            {
+                "id": uuid.uuid4().hex,
+                "created_at": time.time(),
+                **entry,
+            },
+        )
+        current = current[:max_entries]
+
+        tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
 
 
 def compute_file_md5(path: Path, chunk_size: int = 1024 * 1024) -> str:
