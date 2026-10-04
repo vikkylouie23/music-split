@@ -62,7 +62,10 @@ private:
     void publishStatus();
     void updateFromStatusFile();
     void appendToSessionLog (const juce::String& message);
-    void flushProcessOutputToLog();
+    void drainPendingProcessOutput();
+    void stopOutputReader();
+    void terminateChildProcess();
+    void cleanupTempJobDir();
     juce::File resolvePluginResourcesDirectory() const;
     juce::File resolveBackendPythonRoot() const;
     juce::File resolveModelsRoot() const;
@@ -73,10 +76,18 @@ private:
 
     mutable juce::CriticalSection lock;
     std::unique_ptr<juce::ChildProcess> childProcess;
+    // Child stdout/stderr are drained by a dedicated reader thread because the
+    // POSIX pipe read blocks; without draining, a chatty child deadlocks on a
+    // full 64 KB pipe buffer.
+    std::unique_ptr<juce::Thread> outputReader;
+    juce::CriticalSection outputLock;
+    juce::String pendingProcessOutput;
     juce::ListenerList<Listener> listeners;
     Status status;
-    juce::String processLog;
+    juce::File tempJobDir;
     double lastObservedStatusUpdate = 0.0;
+    juce::uint32 lastActivityMs = 0;
+    bool logDirectoryEnsured = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BackendBridge)
 };

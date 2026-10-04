@@ -94,6 +94,7 @@ private:
     juce::AudioFormatManager formatManager;
     juce::AudioTransportSource previewTransport;
     std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
+    juce::TimeSliceThread previewReadThread { "GSS Preview Disk Reader" };
     mutable juce::CriticalSection previewLock;
     juce::File selectedInputFile;
     juce::File selectedOutputDirectory;

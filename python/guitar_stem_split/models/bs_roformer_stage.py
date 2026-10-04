@@ -161,13 +161,26 @@ class BSRoformerStage:
 
     def _run_external_inference(self, command: list[str], repo_dir: Path) -> None:
         self.logger.log(f"BS-RoFormer exec: cwd={repo_dir} cmd={' '.join(command)}")
-        completed = subprocess.run(
-            command,
-            cwd=repo_dir,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        timeout_seconds = self.config.model.bs_roformer_timeout_seconds
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            stdout = (exc.stdout or b"").decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            stderr = (exc.stderr or b"").decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            if stdout:
+                self.logger.log(f"BS-RoFormer stdout:\n{stdout.strip()}")
+            if stderr:
+                self.logger.log(f"BS-RoFormer stderr:\n{stderr.strip()}")
+            raise RuntimeError(
+                f"BS-RoFormer inference timed out after {timeout_seconds}s and was terminated."
+            ) from exc
 
         if completed.stdout:
             self.logger.log(f"BS-RoFormer stdout:\n{completed.stdout.strip()}")

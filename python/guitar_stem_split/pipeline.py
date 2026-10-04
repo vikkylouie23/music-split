@@ -285,6 +285,12 @@ def run_pipeline(
         running=False,
         finished=True,
         failed=False,
+        summary=(
+            f"Done in {round(time.time() - started_at, 1)}s"
+            f" | mode={runtime.process_mode}"
+            f" | splitter={runtime.guitar_splitter}"
+            f" | format={runtime.output_format}"
+        ),
     )
     logger.log("Pipeline done.")
     return manifest

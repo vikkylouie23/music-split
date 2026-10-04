@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,7 +16,7 @@ from ..status import StatusReporter
 
 
 def fetch_mvsep_user_info(config: AppConfig) -> dict[str, Any]:
-    token = os.environ.get(config.model.mvsep_api_token_env)
+    token = config.model.mvsep_api_token or os.environ.get(config.model.mvsep_api_token_env)
     if not token and config.model.mvsep_api_token_file.exists():
         token = config.model.mvsep_api_token_file.read_text(encoding="utf-8").strip()
     if not token:
@@ -84,7 +85,7 @@ class MvsepLeadRhythmClient:
         }
 
     def _resolve_api_token(self) -> str | None:
-        token = os.environ.get(self.config.model.mvsep_api_token_env)
+        token = self.config.model.mvsep_api_token or os.environ.get(self.config.model.mvsep_api_token_env)
         if token:
             return token.strip()
 
@@ -169,27 +170,35 @@ class MvsepLeadRhythmClient:
                 raise RuntimeError(f"MVSep result for {role} is missing a download URL: {item}")
             final_target = output_dir / f"{stem_prefix}_{'lead_guitar' if role == 'lead_guitar' else 'rhythm_guitar'}{Path(name).suffix.lower()}"
             target = raw_dir / name if keep_raw else final_target
+            # Stream to a partial file first so an interrupted download never
+            # leaves a truncated file under the final name.
+            partial_target = target.with_name(target.name + ".part")
             self.logger.log(f"MVSep download start: role={role} url={url}")
-            with requests.get(url, stream=True, timeout=300) as response:
-                response.raise_for_status()
-                total_bytes[role] = int(response.headers.get("Content-Length", "0") or "0")
-                with target.open("wb") as handle:
-                    for chunk in response.iter_content(chunk_size=1024 * 1024):
-                        if chunk:
-                            handle.write(chunk)
-                            with progress_lock:
-                                downloaded_bytes[role] += len(chunk)
-                                known_total = sum(total_bytes.values())
-                                known_downloaded = sum(downloaded_bytes.values())
-                                if known_total > 0:
-                                    fraction = known_downloaded / known_total
-                                    percent = int(fraction * 100.0)
-                                    progress = 0.86 + (0.12 * fraction)
-                                    self.reporter.write(
-                                        phase="stage-2",
-                                        message=f"Stage 3/4: Downloading lead/rhythm files... {percent}%",
-                                        progress=progress,
-                                    )
+            try:
+                with requests.get(url, stream=True, timeout=300) as response:
+                    response.raise_for_status()
+                    total_bytes[role] = int(response.headers.get("Content-Length", "0") or "0")
+                    with partial_target.open("wb") as handle:
+                        for chunk in response.iter_content(chunk_size=1024 * 1024):
+                            if chunk:
+                                handle.write(chunk)
+                                with progress_lock:
+                                    downloaded_bytes[role] += len(chunk)
+                                    known_total = sum(total_bytes.values())
+                                    known_downloaded = sum(downloaded_bytes.values())
+                                    if known_total > 0:
+                                        fraction = known_downloaded / known_total
+                                        percent = int(fraction * 100.0)
+                                        progress = 0.86 + (0.12 * fraction)
+                                        self.reporter.write(
+                                            phase="stage-2",
+                                            message=f"Stage 3/4: Downloading lead/rhythm files... {percent}%",
+                                            progress=progress,
+                                        )
+                partial_target.replace(target)
+            except BaseException:
+                partial_target.unlink(missing_ok=True)
+                raise
             self.logger.log(f"MVSep download complete: role={role} file={target}")
             return role, target
 
@@ -202,8 +211,8 @@ class MvsepLeadRhythmClient:
         lead_out = output_dir / f"{stem_prefix}_lead_guitar{lead.suffix.lower()}"
         rhythm_out = output_dir / f"{stem_prefix}_rhythm_guitar{rhythm.suffix.lower()}"
         if keep_raw:
-            lead_out.write_bytes(lead.read_bytes())
-            rhythm_out.write_bytes(rhythm.read_bytes())
+            shutil.copy2(lead, lead_out)
+            shutil.copy2(rhythm, rhythm_out)
         else:
             lead_out = lead
             rhythm_out = rhythm

@@ -6,6 +6,7 @@ namespace
 constexpr auto bypassId = "bypass";
 constexpr auto outputGainId = "outputGain";
 constexpr auto outputGainMinusInfinityDb = -60.0f;
+constexpr int previewReadAheadSamples = 32768;
 }
 
 GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
@@ -20,11 +21,13 @@ GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
       state (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     formatManager.registerBasicFormats();
+    previewReadThread.startThread (juce::Thread::Priority::normal);
 }
 
 GuitarStemSplitAudioProcessor::~GuitarStemSplitAudioProcessor()
 {
     clearPreviewFile();
+    previewReadThread.stopThread (2000);
 }
 
 void GuitarStemSplitAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -380,7 +383,10 @@ bool GuitarStemSplitAudioProcessor::loadPreviewFile (const juce::File& file)
     previewTransport.setSource (nullptr);
     previewReaderSource.reset();
 
-    previewTransport.setSource (newReaderSource.get(), 0, nullptr, newReaderSource->getAudioFormatReader()->sampleRate);
+    // The read-ahead buffer keeps file I/O off the audio thread; without it the
+    // transport reads straight from disk inside processBlock.
+    previewTransport.setSource (newReaderSource.get(), previewReadAheadSamples, &previewReadThread,
+                                newReaderSource->getAudioFormatReader()->sampleRate);
     previewReaderSource = std::move (newReaderSource);
     previewTransport.setPosition (0.0);
     return true;

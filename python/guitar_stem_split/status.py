@@ -17,6 +17,7 @@ class StatusSnapshot:
     failed: bool
     error: str = ""
     updated_at: float = 0.0
+    summary: str = ""
 
 
 class StatusReporter:
@@ -37,6 +38,7 @@ class StatusReporter:
         finished: bool = False,
         failed: bool = False,
         error: str = "",
+        summary: str = "",
     ) -> None:
         if self.status_file is None:
             return
@@ -49,6 +51,7 @@ class StatusReporter:
             failed=failed,
             error=error,
             updated_at=time.time(),
+            summary=summary,
         )
         self.status_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.status_file.with_suffix(self.status_file.suffix + ".tmp")

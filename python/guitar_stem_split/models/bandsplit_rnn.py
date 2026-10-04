@@ -141,13 +141,23 @@ class BandSplitSeparator:
     def _load_checkpoint_if_available(self, checkpoint_path: Path) -> None:
         if not checkpoint_path.exists():
             return
-        state = torch.load(checkpoint_path, map_location="cpu")
+        state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         if isinstance(state, dict) and "state_dict" in state:
             state = state["state_dict"]
         clean_state = {}
         for key, value in state.items():
             clean_key = key.replace("model.", "").replace("separator.", "")
             clean_state[clean_key] = value
+
+        if clean_state:
+            model_keys = set(self.model.state_dict().keys())
+            if not model_keys.intersection(clean_state.keys()):
+                raise RuntimeError(
+                    f"Bandsplit checkpoint {checkpoint_path} does not match the model: "
+                    "none of its parameter names map onto BandSplitRNN. "
+                    "Verify the checkpoint is a bandsplit_lead_rhythm export."
+                )
+
         self.model.load_state_dict(clean_state, strict=False)
         self.model.to(self.device)
 

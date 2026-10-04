@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import traceback
 from pathlib import Path
 
@@ -141,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
                 config.model.mvsep_api_token_file = args.mvsep_token_file.resolve()
             config.model.mvsep_lead_rhythm_model_type = args.mvsep_model_type
             if args.mvsep_api_token:
-                os.environ[config.model.mvsep_api_token_env] = args.mvsep_api_token
+                config.model.mvsep_api_token = args.mvsep_api_token
             logger.log(f"Launching separation for {args.input.resolve()} -> {args.output.resolve()}")
             logger.log(
                 f"runtime: preset={args.preset} device={args.device} output_format={args.output_format} "
@@ -239,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.mvsep_token_file is not None:
             config.model.mvsep_api_token_file = args.mvsep_token_file.resolve()
         if args.mvsep_api_token:
-            os.environ[config.model.mvsep_api_token_env] = args.mvsep_api_token
+            config.model.mvsep_api_token = args.mvsep_api_token
         payload = fetch_mvsep_user_info(config)
         print(json.dumps(payload, ensure_ascii=False))
         return 0

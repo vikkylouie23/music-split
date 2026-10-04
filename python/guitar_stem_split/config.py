@@ -30,10 +30,14 @@ class ModelConfig:
     )
     bs_roformer_model_type: Literal["bs_roformer", "mel_band_roformer"] = "bs_roformer"
     bs_roformer_use_tta: bool = False
+    bs_roformer_timeout_seconds: int = 3600
     bandsplit_checkpoint: Path = field(
         default_factory=lambda: repo_root() / "models" / "bandsplit" / "bandsplit_lead_rhythm.ckpt"
     )
     mvsep_api_base_url: str = "https://mvsep.com/api"
+    # Explicit token from the CLI; kept out of os.environ so subprocesses
+    # (e.g. the BS-RoFormer runner) never inherit the secret.
+    mvsep_api_token: str = ""
     mvsep_api_token_file: Path = field(default_factory=lambda: Path.home() / ".guitar_stem_split" / "mvsep_api_token.txt")
     mvsep_api_token_env: str = "MVSEP_API_TOKEN"
     mvsep_lead_rhythm_sep_type: int = 101

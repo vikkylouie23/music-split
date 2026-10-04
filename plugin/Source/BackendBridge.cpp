@@ -5,6 +5,11 @@
 
 namespace
 {
+constexpr int statusPollMs = 250;
+// Safety net for a wedged backend: if the child is alive but neither the
+// status file nor process output changes for this long, fail the job.
+constexpr juce::uint32 backendStallTimeoutMs = 30 * 60 * 1000;
+
 juce::File getCurrentModuleBinary()
 {
     Dl_info info {};
@@ -13,6 +18,41 @@ juce::File getCurrentModuleBinary()
 
     return {};
 }
+
+class ProcessOutputReaderThread final : public juce::Thread
+{
+public:
+    ProcessOutputReaderThread (juce::ChildProcess& processToRead,
+                               juce::CriticalSection& bufferLock,
+                               juce::String& sharedBuffer)
+        : juce::Thread ("GSS Backend Output Reader"),
+          process (processToRead),
+          bufferLock (bufferLock),
+          buffer (sharedBuffer)
+    {
+    }
+
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            char chunk[4096];
+            const auto bytesRead = process.readProcessOutput (chunk, sizeof (chunk));
+            if (bytesRead <= 0)
+                break; // EOF: the child closed its output pipe
+
+            {
+                const juce::ScopedLock scopedLock (bufferLock);
+                buffer += juce::String::fromUTF8 (chunk, (size_t) bytesRead);
+            }
+        }
+    }
+
+private:
+    juce::ChildProcess& process;
+    juce::CriticalSection& bufferLock;
+    juce::String& buffer;
+};
 
 } // namespace
 
@@ -31,6 +71,8 @@ bool BackendBridge::start (const Request& request)
 
     const juce::ScopedLock scopedLock (lock);
 
+    cleanupTempJobDir();
+
     const auto pythonRoot = resolveBackendPythonRoot();
 
     if (! pythonRoot.isDirectory())
@@ -46,10 +88,20 @@ bool BackendBridge::start (const Request& request)
     }
 
     const auto bundledPythonExecutable = resolveBundledPythonExecutable();
-    auto tempJobDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                          .getChildFile ("GuitarStemSplit")
-                          .getChildFile (juce::Uuid().toString());
-    tempJobDir.createDirectory();
+    tempJobDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                     .getChildFile ("GuitarStemSplit")
+                     .getChildFile (juce::Uuid().toString());
+    if (! tempJobDir.createDirectory())
+    {
+        status.phase = "error";
+        status.message = "Unable to create the backend job workspace.";
+        status.error = "Temp directory creation failed.";
+        status.failed = true;
+        status.finished = true;
+        status.running = false;
+        publishStatus();
+        return false;
+    }
 
     status = {};
     status.phase = "launch";
@@ -66,10 +118,11 @@ bool BackendBridge::start (const Request& request)
     status.resultSummary = {};
     status.updatedAt = juce::Time::getCurrentTime().toMilliseconds() / 1000.0;
     lastObservedStatusUpdate = 0.0;
+    lastActivityMs = juce::Time::getMillisecondCounter();
+    logDirectoryEnsured = false;
 
     const auto pythonExecutable = resolvePythonExecutable();
     childProcess = std::make_unique<juce::ChildProcess>();
-    processLog.clear();
     appendToSessionLog ("Starting backend job");
     appendToSessionLog ("Input: " + request.inputFile.getFullPathName());
     appendToSessionLog ("Output: " + request.outputDirectory.getFullPathName());
@@ -115,8 +168,11 @@ bool BackendBridge::start (const Request& request)
         return false;
     }
 
+    outputReader = std::make_unique<ProcessOutputReaderThread> (*childProcess, outputLock, pendingProcessOutput);
+    outputReader->startThread();
+
     publishStatus();
-    startTimer (250);
+    startTimer (statusPollMs);
     return true;
 }
 
@@ -125,11 +181,7 @@ void BackendBridge::cancel()
     stopTimer();
 
     const juce::ScopedLock scopedLock (lock);
-    if (childProcess != nullptr)
-    {
-        childProcess->kill();
-        childProcess.reset();
-    }
+    terminateChildProcess();
 
     if (status.running)
     {
@@ -164,6 +216,7 @@ void BackendBridge::timerCallback()
     const juce::ScopedLock scopedLock (lock);
 
     updateFromStatusFile();
+    drainPendingProcessOutput();
 
     if (childProcess == nullptr)
     {
@@ -174,7 +227,8 @@ void BackendBridge::timerCallback()
     if (! childProcess->isRunning())
     {
         const auto exitCode = childProcess->getExitCode();
-        flushProcessOutputToLog();
+        drainPendingProcessOutput();
+        stopOutputReader();
         childProcess.reset();
         stopTimer();
 
@@ -211,6 +265,25 @@ void BackendBridge::timerCallback()
             }
             publishStatus();
         }
+
+        cleanupTempJobDir();
+        return;
+    }
+
+    if (juce::Time::getMillisecondCounter() - lastActivityMs > backendStallTimeoutMs)
+    {
+        appendToSessionLog ("Watchdog: backend stopped reporting progress; terminating job.");
+        terminateChildProcess();
+        status.phase = "error";
+        status.message = "Separation timed out.";
+        status.error = "The backend stopped reporting progress for over 30 minutes and was terminated. "
+                       "Check the session log, then retry the job.";
+        status.running = false;
+        status.finished = true;
+        status.failed = true;
+        stopTimer();
+        publishStatus();
+        cleanupTempJobDir();
     }
 }
 
@@ -242,7 +315,13 @@ void BackendBridge::updateFromStatusFile()
     status.running = static_cast<bool> (object->getProperty ("running"));
     status.finished = static_cast<bool> (object->getProperty ("finished"));
     status.failed = static_cast<bool> (object->getProperty ("failed"));
+
+    const auto summaryText = object->getProperty ("summary").toString();
+    if (status.finished && ! status.failed && summaryText.isNotEmpty() && status.resultSummary.isEmpty())
+        status.resultSummary = summaryText;
+
     lastObservedStatusUpdate = incomingUpdatedAt;
+    lastActivityMs = juce::Time::getMillisecondCounter();
     appendToSessionLog(
         "Status update: phase=" + status.phase
         + " progress=" + juce::String (status.progress, 3)
@@ -258,24 +337,63 @@ void BackendBridge::appendToSessionLog (const juce::String& message)
 {
     if (status.logFile == juce::File())
         return;
-    status.logFile.getParentDirectory().createDirectory();
+    if (! logDirectoryEnsured)
+    {
+        status.logFile.getParentDirectory().createDirectory();
+        logDirectoryEnsured = true;
+    }
     const auto line = "[" + juce::Time::getCurrentTime().toString (true, true, true, true) + "] " + message + "\n";
     status.logFile.appendText (line, false, false, "\n");
 }
 
-void BackendBridge::flushProcessOutputToLog()
+void BackendBridge::drainPendingProcessOutput()
 {
-    if (childProcess == nullptr)
+    juce::String drained;
+    {
+        const juce::ScopedLock scopedLock (outputLock);
+        drained.swapWith (pendingProcessOutput);
+    }
+
+    if (drained.isEmpty())
         return;
 
-    const auto output = childProcess->readAllProcessOutput();
-    if (output.isEmpty())
-        return;
-
-    const auto lines = juce::StringArray::fromLines (output);
+    lastActivityMs = juce::Time::getMillisecondCounter();
+    const auto lines = juce::StringArray::fromLines (drained);
     for (const auto& line : lines)
         if (line.isNotEmpty())
             appendToSessionLog ("Process: " + line);
+}
+
+void BackendBridge::stopOutputReader()
+{
+    if (outputReader == nullptr)
+        return;
+
+    outputReader->stopThread (2000);
+    outputReader.reset();
+    const juce::ScopedLock scopedLock (outputLock);
+    pendingProcessOutput.clear();
+}
+
+void BackendBridge::terminateChildProcess()
+{
+    if (childProcess != nullptr)
+    {
+        childProcess->kill();
+        // isRunning() reaps the child via waitpid, so poll it after SIGKILL to
+        // avoid leaving a zombie behind.
+        childProcess->waitForProcessToFinish (1000);
+        drainPendingProcessOutput();
+        stopOutputReader();
+        childProcess.reset();
+    }
+}
+
+void BackendBridge::cleanupTempJobDir()
+{
+    if (tempJobDir != juce::File())
+        tempJobDir.deleteRecursively();
+    tempJobDir = juce::File();
 }
 
 juce::File BackendBridge::resolvePluginResourcesDirectory() const

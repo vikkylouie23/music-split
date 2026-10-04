@@ -8,6 +8,7 @@
 namespace
 {
 constexpr double previewRestartThresholdSeconds = 0.02;
+constexpr int previewReadAheadSamples = 32768;
 constexpr auto melBandRoformerGuitarModelPreset = "mel-band-roformer-guitar";
 
 struct PreviewStretchRuntime
@@ -689,6 +690,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     setLookAndFeel (&lookAndFeel);
     setWantsKeyboardFocus (true);
     previewFormatManager.registerBasicFormats();
+    previewReadThread.startThread (juce::Thread::Priority::normal);
     setSize (1440, 900);
 
     titleLabel.setText ("Guitar Stem Split", juce::dontSendNotification);
@@ -1201,7 +1203,19 @@ GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
     audioProcessor.getBackendBridge().removeListener (this);
     previewPlayer.setSource (nullptr);
     clearStandalonePreviewFile();
+    stopStemMonitoring();
     detachPreviewAudioCallbackIfNeeded();
+    // Sources must be detached before the disk reader thread stops.
+    previewTransport.setSource (nullptr);
+    previewReaderSource.reset();
+    for (auto& state : stemTrackStates)
+    {
+        if (state.transport != nullptr)
+            state.transport->setSource (nullptr);
+        state.readerSource.reset();
+    }
+    stemTrackStates.clear();
+    previewReadThread.stopThread (2000);
     setLookAndFeel (nullptr);
 }
 
@@ -2575,7 +2589,8 @@ void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce:
         state.playbackFile = stemFile;
         state.readerSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
         state.transport = std::make_unique<juce::AudioTransportSource>();
-        state.transport->setSource (state.readerSource.get(), 0, nullptr, state.readerSource->getAudioFormatReader()->sampleRate);
+        state.transport->setSource (state.readerSource.get(), previewReadAheadSamples, &previewReadThread,
+                                    state.readerSource->getAudioFormatReader()->sampleRate);
         state.transport->setPosition (0.0);
         stemTrackStates.push_back (std::move (state));
 
@@ -2652,7 +2667,8 @@ bool GuitarStemSplitAudioProcessorEditor::loadStandalonePreviewFile (const juce:
     previewTransport.setSource (nullptr);
     previewReaderSource.reset();
 
-    previewTransport.setSource (newReaderSource.get(), 0, nullptr, newReaderSource->getAudioFormatReader()->sampleRate);
+    previewTransport.setSource (newReaderSource.get(), previewReadAheadSamples, &previewReadThread,
+                                newReaderSource->getAudioFormatReader()->sampleRate);
     applyStandalonePreviewGain();
     previewReaderSource = std::move (newReaderSource);
     previewTransport.setPosition (0.0);
@@ -2669,7 +2685,8 @@ bool GuitarStemSplitAudioProcessorEditor::configureStemPlaybackFile (StemTrackSt
 
     auto newReaderSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
     auto newTransport = std::make_unique<juce::AudioTransportSource>();
-    newTransport->setSource (newReaderSource.get(), 0, nullptr, newReaderSource->getAudioFormatReader()->sampleRate);
+    newTransport->setSource (newReaderSource.get(), previewReadAheadSamples, &previewReadThread,
+                             newReaderSource->getAudioFormatReader()->sampleRate);
     newTransport->setPosition (0.0);
 
     if (state.transport != nullptr)

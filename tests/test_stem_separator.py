@@ -219,7 +219,7 @@ class BSRoformerStageTests(unittest.TestCase):
 
             mock_save_audio.side_effect = save_audio_side_effect
 
-            def run_side_effect(command, cwd, capture_output, text, check):
+            def run_side_effect(command, cwd, capture_output, text, check, timeout=None):
                 store_dir = Path(command[command.index("--store_dir") + 1])
                 store_dir.mkdir(parents=True, exist_ok=True)
                 (store_dir / "Guitar.wav").write_bytes(input_file.read_bytes())

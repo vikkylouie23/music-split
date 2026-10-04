@@ -313,6 +313,7 @@ private:
     juce::AudioFormatManager previewFormatManager;
     std::unique_ptr<juce::AudioFormatReaderSource> previewReaderSource;
     juce::AudioTransportSource previewTransport;
+    juce::TimeSliceThread previewReadThread { "GSS Editor Preview Disk Reader" };
     juce::MixerAudioSource stemsMixer;
     RealtimeTimeStretchAudioSource realtimeStretchSource;
     juce::AudioSourcePlayer previewPlayer;
