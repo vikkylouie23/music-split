@@ -129,7 +129,6 @@ int main (int argc, char** argv)
 
     editor.importAudioFile (audioFile);
 
-    printBool ("processor_loaded", processor.hasPreviewFileLoaded());
     printBool ("editor_loaded", editor.previewReaderSource != nullptr);
     std::cout << "timeline=" << editor.masterTimelineSeconds << "\n";
 
@@ -140,11 +139,9 @@ int main (int argc, char** argv)
 
     std::cout << "original_preview ";
     printBool ("preview_active", editor.previewPlaybackActive);
-    printBool ("processor_playing", processor.isPreviewPlaying());
     printBool ("editor_transport_playing", editor.previewTransport.isPlaying());
     printBool ("editor_callback_attached", editor.previewAudioCallbackAttached);
     std::cout << "preview_max=" << originalPreviewMagnitude
-              << " processor_pos=" << processor.getPreviewPositionSeconds()
               << " editor_pos=" << editor.getSynchronizedTimelinePositionSeconds()
               << "\n";
 

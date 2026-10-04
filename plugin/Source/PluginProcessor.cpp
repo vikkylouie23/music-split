@@ -6,7 +6,6 @@ namespace
 constexpr auto bypassId = "bypass";
 constexpr auto outputGainId = "outputGain";
 constexpr auto outputGainMinusInfinityDb = -60.0f;
-constexpr int previewReadAheadSamples = 32768;
 }
 
 GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
@@ -20,26 +19,17 @@ GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
       ),
       state (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
-    formatManager.registerBasicFormats();
-    previewReadThread.startThread (juce::Thread::Priority::normal);
 }
 
-GuitarStemSplitAudioProcessor::~GuitarStemSplitAudioProcessor()
-{
-    clearPreviewFile();
-    previewReadThread.stopThread (2000);
-}
+GuitarStemSplitAudioProcessor::~GuitarStemSplitAudioProcessor() = default;
 
 void GuitarStemSplitAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    const juce::ScopedLock scopedLock (previewLock);
-    previewTransport.prepareToPlay (samplesPerBlock, sampleRate);
+    juce::ignoreUnused (sampleRate, samplesPerBlock);
 }
 
 void GuitarStemSplitAudioProcessor::releaseResources()
 {
-    const juce::ScopedLock scopedLock (previewLock);
-    previewTransport.releaseResources();
 }
 
 bool GuitarStemSplitAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -65,16 +55,6 @@ void GuitarStemSplitAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     const auto bypass = state.getRawParameterValue (bypassId)->load() > 0.5f;
     if (bypass)
         return;
-
-    {
-        const juce::ScopedTryLock scopedTryLock (previewLock);
-        if (scopedTryLock.isLocked() && previewReaderSource != nullptr)
-        {
-            buffer.clear();
-            juce::AudioSourceChannelInfo channelInfo (&buffer, 0, buffer.getNumSamples());
-            previewTransport.getNextAudioBlock (channelInfo);
-        }
-    }
 
     const auto gainDb = state.getRawParameterValue (outputGainId)->load();
     buffer.applyGain (juce::Decibels::decibelsToGain (gainDb, outputGainMinusInfinityDb));
@@ -140,10 +120,6 @@ void GuitarStemSplitAudioProcessor::setStateInformation (const void* data, int s
         keepIntermediate = static_cast<bool> (restored.getProperty ("keepIntermediate", false));
         writeManifest = static_cast<bool> (restored.getProperty ("writeManifest", true));
         exportMidSideDebug = static_cast<bool> (restored.getProperty ("exportMidSideDebug", false));
-        if (selectedInputFile.existsAsFile())
-            loadPreviewFile (selectedInputFile);
-        else
-            clearPreviewFile();
     }
 }
 
@@ -161,14 +137,7 @@ void GuitarStemSplitAudioProcessor::setSelectedInputFile (const juce::File& file
 {
     selectedInputFile = file;
     if (selectedInputFile.existsAsFile())
-    {
         selectedOutputDirectory = defaultOutputDirectoryFor (selectedInputFile);
-        loadPreviewFile (selectedInputFile);
-    }
-    else
-    {
-        clearPreviewFile();
-    }
 }
 
 juce::File GuitarStemSplitAudioProcessor::getSelectedInputFile() const
@@ -276,53 +245,6 @@ bool GuitarStemSplitAudioProcessor::getExportMidSideDebug() const
     return exportMidSideDebug;
 }
 
-bool GuitarStemSplitAudioProcessor::hasPreviewFileLoaded() const
-{
-    const juce::ScopedLock scopedLock (previewLock);
-    return previewReaderSource != nullptr;
-}
-
-bool GuitarStemSplitAudioProcessor::isPreviewPlaying() const
-{
-    return previewTransport.isPlaying();
-}
-
-double GuitarStemSplitAudioProcessor::getPreviewPositionSeconds() const
-{
-    return previewTransport.getCurrentPosition();
-}
-
-double GuitarStemSplitAudioProcessor::getPreviewLengthSeconds() const
-{
-    return previewTransport.getLengthInSeconds();
-}
-
-void GuitarStemSplitAudioProcessor::setPreviewPlaying (bool shouldPlay)
-{
-    if (shouldPlay)
-    {
-        if (hasPreviewFileLoaded())
-        {
-            if (getPreviewLengthSeconds() > 0.0 && getPreviewPositionSeconds() >= getPreviewLengthSeconds() - 0.02)
-                previewTransport.setPosition (0.0);
-            previewTransport.start();
-        }
-        return;
-    }
-
-    previewTransport.stop();
-}
-
-void GuitarStemSplitAudioProcessor::stopPreview()
-{
-    previewTransport.stop();
-}
-
-void GuitarStemSplitAudioProcessor::setPreviewPositionSeconds (double seconds)
-{
-    previewTransport.setPosition (juce::jlimit (0.0, getPreviewLengthSeconds(), seconds));
-}
-
 bool GuitarStemSplitAudioProcessor::launchCurrentJob()
 {
     if (! selectedInputFile.existsAsFile())
@@ -359,45 +281,6 @@ bool GuitarStemSplitAudioProcessor::launchCurrentJob()
 void GuitarStemSplitAudioProcessor::cancelCurrentJob()
 {
     backendBridge.cancel();
-}
-
-bool GuitarStemSplitAudioProcessor::loadPreviewFile (const juce::File& file)
-{
-    if (! file.existsAsFile())
-    {
-        clearPreviewFile();
-        return false;
-    }
-
-    std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
-    if (reader == nullptr)
-    {
-        clearPreviewFile();
-        return false;
-    }
-
-    auto newReaderSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
-
-    const juce::ScopedLock scopedLock (previewLock);
-    previewTransport.stop();
-    previewTransport.setSource (nullptr);
-    previewReaderSource.reset();
-
-    // The read-ahead buffer keeps file I/O off the audio thread; without it the
-    // transport reads straight from disk inside processBlock.
-    previewTransport.setSource (newReaderSource.get(), previewReadAheadSamples, &previewReadThread,
-                                newReaderSource->getAudioFormatReader()->sampleRate);
-    previewReaderSource = std::move (newReaderSource);
-    previewTransport.setPosition (0.0);
-    return true;
-}
-
-void GuitarStemSplitAudioProcessor::clearPreviewFile()
-{
-    const juce::ScopedLock scopedLock (previewLock);
-    previewTransport.stop();
-    previewTransport.setSource (nullptr);
-    previewReaderSource.reset();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout GuitarStemSplitAudioProcessor::createParameterLayout()

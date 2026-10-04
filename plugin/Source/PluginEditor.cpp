@@ -102,13 +102,14 @@ PreviewStretchRuntime resolvePreviewStretchRuntime()
 
     PreviewStretchRuntime runtime;
     runtime.pythonRoot = resources.getChildFile (GSS_BUNDLED_BACKEND_RELATIVE);
-    runtime.sitePackages = resources.getChildFile (GSS_BUNDLED_SITE_PACKAGES_RELATIVE);
+    runtime.sitePackages = BackendBridge::findSitePackagesUnder (resources.getChildFile (GSS_BUNDLED_SITE_PACKAGES_RELATIVE));
 
     const auto bundledPython = resources.getChildFile (GSS_BUNDLED_PYTHON_RELATIVE);
     const auto bundledRuntimeRoot = bundledPython.getParentDirectory().getParentDirectory();
-    const auto bundledPythonSharedLib = bundledRuntimeRoot.getChildFile ("Python3");
+    const auto frameworkLayout = bundledRuntimeRoot.getChildFile ("Python3").isDirectory();
+    const auto standaloneLayout = bundledRuntimeRoot.getChildFile ("lib").isDirectory();
 
-    runtime.pythonExecutable = bundledPython.existsAsFile() && bundledPythonSharedLib.exists()
+    runtime.pythonExecutable = bundledPython.existsAsFile() && (frameworkLayout || standaloneLayout)
                                  ? bundledPython
                                  : juce::File ("/usr/bin/python3");
 
@@ -980,7 +981,6 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
             if (previewPlaybackActive)
             {
                 const auto currentPosition = getSynchronizedTimelinePositionSeconds();
-                audioProcessor.stopPreview();
                 previewTransport.stop();
                 stopStemMonitoring();
                 detachPreviewAudioCallbackIfNeeded();
@@ -1000,7 +1000,6 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
                                              : masterTimelineSeconds;
                 setAllPreviewPositions (startPosition);
 
-                audioProcessor.stopPreview();
                 realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
                 attachPreviewAudioCallbackIfNeeded();
                 if (shouldMonitorStems())
@@ -1020,7 +1019,6 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     previewStopButton.onClick = [this]
     {
         const auto currentPosition = getSynchronizedTimelinePositionSeconds();
-        audioProcessor.stopPreview();
         previewTransport.stop();
         stopStemMonitoring();
         detachPreviewAudioCallbackIfNeeded();
@@ -2619,7 +2617,6 @@ void GuitarStemSplitAudioProcessorEditor::importAudioFile (const juce::File& fil
     if (! file.existsAsFile())
         return;
 
-    audioProcessor.stopPreview();
     previewTransport.stop();
     stopStemMonitoring();
     detachPreviewAudioCallbackIfNeeded();
@@ -2704,7 +2701,6 @@ bool GuitarStemSplitAudioProcessorEditor::configureStemPlaybackFile (StemTrackSt
 
 void GuitarStemSplitAudioProcessorEditor::clearStandalonePreviewFile()
 {
-    audioProcessor.stopPreview();
     previewTransport.stop();
     detachPreviewAudioCallbackIfNeeded();
     previewTransport.setSource (nullptr);
@@ -2896,7 +2892,6 @@ void GuitarStemSplitAudioProcessorEditor::applyPitchPreservedPreviewRate (double
                                                                           double timelinePositionSeconds,
                                                                           bool resumePlayback)
 {
-    audioProcessor.stopPreview();
     previewTransport.stop();
     stopStemMonitoring();
     detachPreviewAudioCallbackIfNeeded();
