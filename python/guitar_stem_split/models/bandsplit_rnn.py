@@ -151,7 +151,7 @@ class BandSplitSeparator:
         self.model.load_state_dict(clean_state, strict=False)
         self.model.to(self.device)
 
-    def separate(self, guitar_file: Path, output_dir: Path) -> dict[str, Path]:
+    def separate(self, guitar_file: Path, output_dir: Path, stem_prefix: str | None = None) -> dict[str, Path]:
         output_dir.mkdir(parents=True, exist_ok=True)
         waveform, sr = load_audio(guitar_file, self.config.model.sample_rate)
 
@@ -167,7 +167,7 @@ class BandSplitSeparator:
             lead, rhythm = self._fallback_feature_split(waveform, sr)
 
         suffix = f".{self.output_format}"
-        prefix = guitar_file.stem.removesuffix("_guitar")
+        prefix = stem_prefix or guitar_file.stem.removesuffix("_guitar")
         lead_file = output_dir / f"{prefix}_lead_guitar{suffix}"
         rhythm_file = output_dir / f"{prefix}_rhythm_guitar{suffix}"
         save_audio(lead_file, lead, sr, self.mp3_bitrate_kbps)

@@ -23,3 +23,5 @@ artifacts/
 runtime/
 plugin_build/
 releases/*/source.zip
+*.ckpt
+third_party/Music-Source-Separation-Training/

@@ -8,6 +8,20 @@ from guitar_stem_split.pipeline import resolve_local_guitar_source
 
 
 class ResolveLocalGuitarSourceTests(unittest.TestCase):
+    def test_prefers_lossless_processing_stem_when_available(self) -> None:
+        runtime = RuntimeOptions(process_mode="full", guitar_splitter="local")
+        exported_path = Path("/tmp/guitar.mp3")
+        processing_path = Path("/tmp/guitar.wav")
+
+        resolved = resolve_local_guitar_source(
+            Path("/tmp/input.mp3"),
+            {"guitar": exported_path},
+            runtime,
+            {"guitar": processing_path},
+        )
+
+        self.assertEqual(resolved, processing_path)
+
     def test_returns_stem_when_available(self) -> None:
         runtime = RuntimeOptions(process_mode="full", guitar_splitter="local")
         stem_path = Path("/tmp/guitar.wav")

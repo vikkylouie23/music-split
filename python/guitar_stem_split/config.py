@@ -16,7 +16,20 @@ def repo_root() -> Path:
 @dataclass
 class ModelConfig:
     demucs_model_name: str = "htdemucs_6s"
+    stem_separator_backend: Literal["demucs", "bs-roformer"] = "demucs"
     demucs_cache_dir: Path = field(default_factory=lambda: repo_root() / "models" / "demucs" / "torch-cache")
+    bs_roformer_repo_dir: Path = field(default_factory=lambda: repo_root() / "third_party" / "Music-Source-Separation-Training")
+    bs_roformer_config_path: Path = field(default_factory=lambda: repo_root() / "models" / "bs_roformer" / "bs_roformer.yaml")
+    bs_roformer_checkpoint: Path = field(default_factory=lambda: repo_root() / "models" / "bs_roformer" / "bs_roformer.ckpt")
+    mel_band_roformer_guitar_dir: Path = field(default_factory=lambda: repo_root() / "models" / "mel_band_roformer_guitar")
+    mel_band_roformer_guitar_config_path: Path = field(
+        default_factory=lambda: repo_root() / "models" / "mel_band_roformer_guitar" / "config_guitar_becruily.yaml"
+    )
+    mel_band_roformer_guitar_checkpoint: Path = field(
+        default_factory=lambda: repo_root() / "models" / "mel_band_roformer_guitar" / "becruily_guitar.ckpt"
+    )
+    bs_roformer_model_type: Literal["bs_roformer", "mel_band_roformer"] = "bs_roformer"
+    bs_roformer_use_tta: bool = False
     bandsplit_checkpoint: Path = field(
         default_factory=lambda: repo_root() / "models" / "bandsplit" / "bandsplit_lead_rhythm.ckpt"
     )

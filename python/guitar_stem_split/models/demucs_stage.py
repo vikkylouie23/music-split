@@ -5,9 +5,10 @@ import time
 from pathlib import Path
 
 import torch
-from ..audio_io import load_audio, save_audio, save_silent_stem
+from ..audio_io import save_audio
 from ..config import AppConfig, RuntimeOptions
 from ..status import StatusReporter
+from .stem_separator import StemSeparationResult, requires_lossless_processing_stems
 
 
 class DemucsStage:
@@ -30,12 +31,13 @@ class DemucsStage:
             pass
         return "cpu"
 
-    def separate(self, input_file: Path, output_dir: Path) -> dict[str, Path]:
+    def separate(self, input_file: Path, output_dir: Path) -> StemSeparationResult:
         output_dir.mkdir(parents=True, exist_ok=True)
         keep_raw = self.runtime.keep_intermediate
         temp_output_root = output_dir / "_demucs_raw"
         demucs_folder = temp_output_root / self.config.model.demucs_model_name / input_file.stem
-        if keep_raw:
+        needs_lossless_processing = requires_lossless_processing_stems(self.runtime)
+        if keep_raw or needs_lossless_processing:
             demucs_folder.mkdir(parents=True, exist_ok=True)
 
         os.environ["TORCH_HOME"] = self.config.model.demucs_cache_dir.as_posix()
@@ -45,10 +47,6 @@ class DemucsStage:
         # HTDemucs transformer checkpoints reject overly long segments.
         if "htdemucs" in self.config.model.demucs_model_name:
             segment_seconds = min(segment_seconds, 7.0)
-
-        input_suffix = ".wav"
-        if self.runtime.output_format == "mp3":
-            input_suffix = ".mp3"
 
         from demucs.apply import apply_model, tensor_chunk
         from demucs.pretrained import get_model
@@ -115,21 +113,23 @@ class DemucsStage:
         sum_weight = torch.clamp(sum_weight, min=1e-8)
         estimated /= sum_weight
 
-        resolved: dict[str, Path] = {}
+        exported_files: dict[str, Path] = {}
+        processing_files: dict[str, Path] = {}
         suffix = f".{self.runtime.output_format}"
         export_start_progress = 0.54
         export_end_progress = 0.90 if self.runtime.process_mode == "stems-only" else 0.55
         for stem_index, stem_name in enumerate(self.config.stems):
             out_file = output_dir / f"{input_file.stem}_{stem_name}{suffix}"
             stem_audio = estimated[0, stem_index]
+            processing_file = out_file
+            if keep_raw or needs_lossless_processing:
+                raw_file = demucs_folder / f"{stem_name}.wav"
+                save_audio(raw_file, stem_audio, sr, self.runtime.mp3_bitrate_kbps)
+                if needs_lossless_processing:
+                    processing_file = raw_file
             save_audio(out_file, stem_audio, sr, self.runtime.mp3_bitrate_kbps)
-            if keep_raw:
-                raw_file = demucs_folder / f"{stem_name}{input_suffix}"
-                if suffix == input_suffix:
-                    raw_file.write_bytes(out_file.read_bytes())
-                else:
-                    save_audio(raw_file, stem_audio, sr, self.runtime.mp3_bitrate_kbps)
-            resolved[stem_name] = out_file
+            exported_files[stem_name] = out_file
+            processing_files[stem_name] = processing_file
 
             export_progress = export_start_progress + (export_end_progress - export_start_progress) * ((stem_index + 1) / len(self.config.stems))
             self.reporter.write(
@@ -142,7 +142,9 @@ class DemucsStage:
             from ..logger import SessionLogger
 
             SessionLogger(self.reporter.log_file).log(
-                f"Demucs finished with output_format={self.runtime.output_format} segment={max(1, int(round(segment_seconds)))}"
+                f"Demucs finished with output_format={self.runtime.output_format} "
+                f"processing_format={'wav' if needs_lossless_processing else self.runtime.output_format} "
+                f"segment={max(1, int(round(segment_seconds)))}"
             )
 
-        return resolved
+        return StemSeparationResult(exported_files=exported_files, processing_files=processing_files)

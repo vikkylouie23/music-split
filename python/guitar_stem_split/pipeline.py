@@ -15,7 +15,7 @@ from .config import AppConfig, RuntimeOptions, SUPPORTED_INPUT_SUFFIXES
 from .history import history_file
 from .logger import SessionLogger
 from .mid_side import encode_mid_side, stereo_width
-from .models import BandSplitSeparator, DemucsStage, MvsepLeadRhythmClient
+from .models import BandSplitSeparator, MvsepLeadRhythmClient, create_stem_separator
 from .one_click import resolve_preset
 from .status import StatusReporter
 
@@ -82,7 +82,14 @@ def resolve_device(runtime: RuntimeOptions) -> str:
     return "cpu"
 
 
-def resolve_local_guitar_source(input_file: Path, stems: dict[str, Path], runtime: RuntimeOptions) -> Path:
+def resolve_local_guitar_source(
+    input_file: Path,
+    stems: dict[str, Path],
+    runtime: RuntimeOptions,
+    processing_stems: dict[str, Path] | None = None,
+) -> Path:
+    if processing_stems and "guitar" in processing_stems:
+        return processing_stems["guitar"]
     if "guitar" in stems:
         return stems["guitar"]
     if runtime.process_mode == "guitar-only":
@@ -128,6 +135,7 @@ def run_pipeline(
     )
 
     stems: dict[str, Path] = {}
+    processing_stems: dict[str, Path] = {}
     guitar_detail_metadata: dict[str, object] = {"provider": "local-bandsplit", "applied": False}
     guitar_detail: dict[str, Path] = {}
 
@@ -137,8 +145,10 @@ def run_pipeline(
 
     demucs_output_dir = output_dir / "stems"
     if should_run_demucs:
-        demucs = DemucsStage(config, runtime, reporter)
-        stems = demucs.separate(input_file, demucs_output_dir)
+        stem_separator = create_stem_separator(config, runtime, reporter)
+        separation_result = stem_separator.separate(input_file, demucs_output_dir)
+        stems = separation_result.exported_files
+        processing_stems = separation_result.processing_files
         logger.log(f"Stage 1 complete. Stems: {', '.join(sorted(stems.keys()))}")
 
     if runtime.process_mode != "stems-only":
@@ -155,8 +165,8 @@ def run_pipeline(
                     logger.log(f"MVSep guitar split complete. Hash={guitar_detail_metadata.get('hash')}")
                 else:
                     band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
-                    guitar_source = resolve_local_guitar_source(input_file, stems, runtime)
-                    guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail")
+                    guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
+                    guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
                     guitar_detail_metadata = {
                         "provider": "local-bandsplit",
                         "applied": True,
@@ -167,8 +177,8 @@ def run_pipeline(
                 if runtime.guitar_splitter == "mvsep":
                     raise
                 band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
-                guitar_source = resolve_local_guitar_source(input_file, stems, runtime)
-                guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail")
+                guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
+                guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
                 guitar_detail_metadata = {
                     "provider": "local-bandsplit",
                     "applied": True,
@@ -177,8 +187,8 @@ def run_pipeline(
                 logger.log(f"MVSep failed, fell back to local guitar split: {exc}")
         else:
             band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
-            guitar_source = resolve_local_guitar_source(input_file, stems, runtime)
-            guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail")
+            guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
+            guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
             guitar_detail_metadata = {
                 "provider": "local-bandsplit",
                 "applied": True,
@@ -187,7 +197,8 @@ def run_pipeline(
             logger.log("Guitar splitter forced to local.")
 
     if runtime.export_mid_side_debug and "guitar" in stems:
-        guitar_audio, sr = load_audio(stems["guitar"], config.model.sample_rate)
+        guitar_debug_source = processing_stems.get("guitar", stems["guitar"])
+        guitar_audio, sr = load_audio(guitar_debug_source, config.model.sample_rate)
         mid, side = encode_mid_side(guitar_audio)
         debug_dir = output_dir / "debug"
         save_audio(debug_dir / "guitar_mid.wav", torch.stack([mid, mid], dim=0), sr, runtime.mp3_bitrate_kbps)
@@ -214,11 +225,19 @@ def run_pipeline(
         "stems": exported_stems,
         "guitar_detail": {name: path.as_posix() for name, path in guitar_detail.items()},
         "metrics": {
-            "guitar_stereo_width": stereo_width(load_audio(stems["guitar"], config.model.sample_rate)[0]) if "guitar" in stems else 0.0,
+            "guitar_stereo_width": stereo_width(load_audio(processing_stems.get("guitar", stems["guitar"]), config.model.sample_rate)[0])
+            if "guitar" in stems
+            else 0.0,
         },
         "config": {
             "runtime": asdict(runtime),
+            "stems_backend": config.model.stem_separator_backend,
             "demucs_model": config.model.demucs_model_name,
+            "bs_roformer_repo_dir": config.model.bs_roformer_repo_dir.as_posix(),
+            "bs_roformer_config_path": config.model.bs_roformer_config_path.as_posix(),
+            "bs_roformer_checkpoint": config.model.bs_roformer_checkpoint.as_posix(),
+            "bs_roformer_model_type": config.model.bs_roformer_model_type,
+            "bs_roformer_use_tta": config.model.bs_roformer_use_tta,
             "bandsplit_checkpoint": config.model.bandsplit_checkpoint.as_posix(),
             "mvsep_api_base_url": config.model.mvsep_api_base_url,
             "mvsep_token_file": config.model.mvsep_api_token_file.as_posix(),
@@ -240,7 +259,12 @@ def run_pipeline(
         manifest_path = None
 
     if not runtime.keep_intermediate:
-        for intermediate_dir in (output_dir / "stems" / "_demucs_raw", output_dir / "guitar_detail" / "_mvsep_raw"):
+        for intermediate_dir in (
+            output_dir / "stems" / "_demucs_raw",
+            output_dir / "stems" / "_bs_roformer_raw",
+            output_dir / "stems" / "_bs_roformer_tmp",
+            output_dir / "guitar_detail" / "_mvsep_raw",
+        ):
             if intermediate_dir.exists():
                 shutil.rmtree(intermediate_dir, ignore_errors=True)
                 logger.log(f"Removed intermediate directory {intermediate_dir}")
