@@ -217,12 +217,9 @@ If you do not set `JUCE_DIR`, CMake will try to fetch JUCE automatically.
 ./scripts/package_runtime.sh
 ```
 
-This creates:
+This installs a **relocatable** [python-build-standalone](https://github.com/indygreg/python-build-standalone) distribution under `runtime/` plus the Python dependencies required by the backend and preview tooling. The runtime is arch-specific (`aarch64` or `x86_64`, matching the packaging machine) because standalone CPython builds are no longer published as universal2. Override the pinned release with `GSS_PBS_RELEASE` / `GSS_PYTHON_VERSION`.
 
-- `runtime/bin/python3`
-- the Python dependencies required by the backend and preview tooling
-
-At build time, `CMakeLists.txt` copies:
+At build time, `CMakeLists.txt` copies (replacing, not merging):
 
 - `python/` into `Contents/Resources/backend/python`
 - `models/` into `Contents/Resources/backend/models`
@@ -259,7 +256,7 @@ After a successful build, the standalone artifact is typically under:
 ## Packaging Notes
 
 - Runtime can stay fully local, or become hybrid local+cloud when you enable the MVSep stage.
-- You can pre-bundle Python dependencies and model weights into the app bundle `Resources/` folder.
+- The bundled runtime is self-contained; the app resolves `runtime/lib/pythonX.Y/site-packages` by glob, so Python version upgrades do not require code changes.
 - If the bundled runtime is absent, the standalone app falls back to the system `python3`.
 
 ## Baseline Release

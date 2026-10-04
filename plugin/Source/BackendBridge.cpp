@@ -409,6 +409,21 @@ juce::File BackendBridge::resolvePluginResourcesDirectory() const
     return macOsDir.getParentDirectory().getChildFile ("Resources");
 }
 
+juce::File BackendBridge::findSitePackagesUnder (const juce::File& libRoot)
+{
+    // Runtimes lay out site-packages as lib/pythonX.Y/site-packages; glob for
+    // the version directory so the launcher is not pinned to one Python.
+    if (! libRoot.isDirectory())
+        return {};
+
+    for (const auto& entry : libRoot.findChildFiles (juce::File::findDirectories, false))
+        if (entry.getFileName().startsWith ("python")
+            && entry.getChildFile ("site-packages").isDirectory())
+            return entry.getChildFile ("site-packages");
+
+    return {};
+}
+
 juce::File BackendBridge::resolveBackendPythonRoot() const
 {
     return resolvePluginResourcesDirectory().getChildFile (GSS_BUNDLED_BACKEND_RELATIVE);
@@ -421,7 +436,7 @@ juce::File BackendBridge::resolveModelsRoot() const
 
 juce::File BackendBridge::resolveBundledSitePackagesRoot() const
 {
-    return resolvePluginResourcesDirectory().getChildFile (GSS_BUNDLED_SITE_PACKAGES_RELATIVE);
+    return findSitePackagesUnder (resolvePluginResourcesDirectory().getChildFile (GSS_BUNDLED_SITE_PACKAGES_RELATIVE));
 }
 
 juce::File BackendBridge::resolveBundledPythonExecutable() const
@@ -433,9 +448,10 @@ juce::File BackendBridge::resolvePythonExecutable() const
 {
     const auto bundledPython = resolveBundledPythonExecutable();
     const auto bundledRuntimeRoot = bundledPython.getParentDirectory().getParentDirectory();
-    const auto bundledPythonSharedLib = bundledRuntimeRoot.getChildFile ("Python3");
+    const auto frameworkLayout = bundledRuntimeRoot.getChildFile ("Python3").isDirectory();
+    const auto standaloneLayout = bundledRuntimeRoot.getChildFile ("lib").isDirectory();
 
-    if (bundledPython.existsAsFile() && bundledPythonSharedLib.exists())
+    if (bundledPython.existsAsFile() && (frameworkLayout || standaloneLayout))
         return bundledPython;
 
     return juce::File ("/usr/bin/python3");

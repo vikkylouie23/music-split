@@ -114,7 +114,7 @@ target_compile_definitions(GuitarStemSplit
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
-    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
+    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib"
     GSS_BUNDLED_BACKEND_RELATIVE="backend/python"
     GSS_BUNDLED_MODELS_RELATIVE="backend/models"
 )
@@ -136,8 +136,11 @@ function(gss_copy_directory_if_exists target source_dir destination_subdir)
   if(NOT EXISTS "${source_dir}")
     return()
   endif()
+  # Replace rather than merge so files removed from the source (e.g. an old
+  # runtime layout) do not linger inside the app bundle.
   add_custom_command(
     TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${source_dir}" "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}"
     VERBATIM
@@ -197,7 +200,7 @@ target_compile_definitions(gss_preview_smoke
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
-    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
+    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib"
     GSS_BUNDLED_BACKEND_RELATIVE="backend/python"
     GSS_BUNDLED_MODELS_RELATIVE="backend/models"
 )
@@ -266,7 +269,7 @@ target_compile_definitions(gss_editor_preview_diagnose
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
-    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
+    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib"
     GSS_BUNDLED_BACKEND_RELATIVE="backend/python"
     GSS_BUNDLED_MODELS_RELATIVE="backend/models"
 )
@@ -318,7 +321,7 @@ target_compile_definitions(gss_ui_snapshot
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     GSS_BUNDLED_PYTHON_RELATIVE="runtime/bin/python3"
-    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib/python3.9/site-packages"
+    GSS_BUNDLED_SITE_PACKAGES_RELATIVE="runtime/lib"
     GSS_BUNDLED_BACKEND_RELATIVE="backend/python"
     GSS_BUNDLED_MODELS_RELATIVE="backend/models"
 )

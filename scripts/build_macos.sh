@@ -7,25 +7,12 @@ RUNTIME_DIR="${GSS_RUNTIME_DIR:-${ROOT_DIR}/runtime}"
 PYTHON_BIN="${RUNTIME_DIR}/bin/python3"
 USER_CMAKE_ARGS=("$@")
 
-if [[ ! -x "${PYTHON_BIN}" ]]; then
-  /usr/bin/python3 -m venv "${RUNTIME_DIR}"
+# Ensures a relocatable python-build-standalone runtime with all backend deps.
+zsh "${ROOT_DIR}/scripts/package_runtime.sh"
+
+if ! "${PYTHON_BIN}" -m pip show cmake >/dev/null 2>&1; then
+  "${PYTHON_BIN}" -m pip install cmake
 fi
-
-source "${RUNTIME_DIR}/bin/activate"
-
-if ! python -m pip show pip >/dev/null 2>&1; then
-  python -m ensurepip --upgrade
-fi
-
-if ! python -m pip show cmake >/dev/null 2>&1; then
-  python -m pip install cmake
-fi
-
-python -m pip install -r "${ROOT_DIR}/requirements.txt"
-
-SITE_PACKAGES_DIR="$("${PYTHON_BIN}" -c 'import site; print(site.getsitepackages()[0])')"
-mkdir -p "${SITE_PACKAGES_DIR}"
-printf "%s\n" "${ROOT_DIR}/python" > "${SITE_PACKAGES_DIR}/guitar_stem_split_local.pth"
 
 mkdir -p "${BUILD_DIR}"
 

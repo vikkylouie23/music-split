@@ -57,6 +57,9 @@ public:
     void addListener (Listener* listener);
     void removeListener (Listener* listener);
 
+    // Returns lib/pythonX.Y/site-packages under the given runtime lib dir.
+    static juce::File findSitePackagesUnder (const juce::File& libRoot);
+
 private:
     void timerCallback() override;
     void publishStatus();
