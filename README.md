@@ -11,6 +11,8 @@
 - Stem monitoring, solo/mute, and realtime pitch-preserved preview speed switching
 - Standalone preview path that respects both output gain and bypass
 - Input workflow tuned for common song formats, including `.wav`, `.mp3`, `.flac`, and `.m4a`
+- Per-stem colour coding across waveforms, lanes, and solo states
+- Bundled Inter typography and vector icon transport controls, rendered identically on every machine
 
 ## Project Layout
 
@@ -18,6 +20,9 @@
 .
 ├── CMakeLists.txt
 ├── README.md
+├── assets/
+│   ├── fonts/          # Inter weights embedded via JUCE BinaryData
+│   └── icons/          # fill-only SVG icons for transport and actions
 ├── plugin/
 │   └── Source/
 ├── models/
@@ -60,6 +65,26 @@ Standalone behavior worth knowing:
 - Slow preview rendering now works for `.m4a` inputs as well as uncompressed files.
 - Separation results are written into the selected output folder, with `manifest.json` describing exported files.
 
+## UI Design Notes
+
+The standalone UI is styled entirely through `plugin/Source/Theme.h`/`.cpp` plus `plugin/Source/Icons.h`/`.cpp`. Things to know before touching them:
+
+- **Typography.** Inter (Regular/Medium/SemiBold/Bold) is embedded through `juce_add_binary_data` from `assets/fonts/`, so rendering never depends on fonts installed on the target machine. BinaryData asset filenames must stay identifier-safe (no hyphens).
+- **Per-stem palette.** `Theme::stemColour()` maps stem names to fixed colours: Lead Guitar amber, Rhythm Guitar mint, Drums coral, Bass violet, Vocals blue, Other slate. Waveforms, lane accents, and solo states all derive from this one function — add or change mappings there only.
+- **Icons.** Transport and row actions use fill-only SVGs from `assets/icons/` loaded via `Icons::IconButton`. The recolour pass rewrites fills only, so stroked SVGs would render blank; keep icons as filled shapes.
+- **Control coverage.** Buttons, sliders, combo boxes, toggle switches, progress bars, and popup menus are all drawn by `StudioLookAndFeel`. A new stock JUCE control added to the editor will fall back to default styling until it is covered there.
+
+### Headless UI Snapshots
+
+After changing anything visual, render the editor to PNG without launching the app:
+
+```bash
+cmake --build plugin_build --target gss_ui_snapshot
+./plugin_build/gss_ui_snapshot /tmp/gss_ui_review
+```
+
+This writes `ui_separation.png` and `ui_settings.png` (pass a scale factor as the second argument for hi-dpi) using synthesized stems, so layout, icons, and colour coding can be reviewed headlessly.
+
 ## Python Backend Quick Start
 
 1. Create and activate a virtual environment:
@@ -76,6 +101,7 @@ Standalone behavior worth knowing:
 
    - `models/demucs/torch-cache/`
    - `models/bandsplit/bandsplit_lead_rhythm.ckpt`
+   - optional: `models/mel_band_roformer_guitar/`
 
 3. Run a local separation:
 
@@ -107,6 +133,33 @@ If you want the optional MVSep stage:
    ```
 
 The default guitar splitter remains `local`, so MVSep credits are only used when you explicitly opt in.
+
+### Try Mel-Band RoFormer Guitar
+
+This repo now has a convenience preset for the public `becruily/mel-band-roformer-guitar` checkpoint.
+
+1. Bootstrap the required inference repo and model files:
+
+   ```bash
+   python3 scripts/bootstrap_models.py --mel-band-roformer-guitar
+   ```
+
+2. Run the guitar-only preset and let the local BandSplit stage turn the extracted guitar into `Lead Guitar` and `Rhythm Guitar`:
+
+   ```bash
+   guitar-stem-split separate \
+     --input /absolute/path/song.mp3 \
+     --output /absolute/path/output-mel-band-roformer-guitar \
+     --model-preset mel-band-roformer-guitar \
+     --output-format wav
+   ```
+
+This preset resolves to:
+
+- `--stems-backend bs-roformer`
+- `--bs-roformer-model-type mel_band_roformer`
+- `--process-mode guitar-only`
+- `--guitar-splitter local`
 
 ## Tests
 
@@ -173,6 +226,7 @@ At build time, `CMakeLists.txt` copies:
 
 - `python/` into `Contents/Resources/backend/python`
 - `models/` into `Contents/Resources/backend/models`
+- `third_party/Music-Source-Separation-Training/` into `Contents/Resources/backend/third_party/Music-Source-Separation-Training`
 - `runtime/` into `Contents/Resources/runtime`
 
 ### 3. Bundle model assets
@@ -184,6 +238,17 @@ python3 scripts/bootstrap_models.py \
   --demucs-cache /absolute/path/to/torch-cache \
   --bandsplit-ckpt /absolute/path/to/bandsplit_lead_rhythm.ckpt
 ```
+
+To bundle the public Mel-Band RoFormer guitar checkpoint as well:
+
+```bash
+python3 scripts/bootstrap_models.py \
+  --demucs-cache /absolute/path/to/torch-cache \
+  --bandsplit-ckpt /absolute/path/to/bandsplit_lead_rhythm.ckpt \
+  --mel-band-roformer-guitar
+```
+
+That command also clones the required `Music-Source-Separation-Training` inference repo into `third_party/`, which is bundled into the standalone app for the Mel preset.
 
 ### 4. Build output
 

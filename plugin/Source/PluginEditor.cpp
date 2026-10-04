@@ -8,6 +8,7 @@
 namespace
 {
 constexpr double previewRestartThresholdSeconds = 0.02;
+constexpr auto melBandRoformerGuitarModelPreset = "mel-band-roformer-guitar";
 
 struct PreviewStretchRuntime
 {
@@ -44,6 +45,41 @@ bool shouldRestartPreviewFromBeginning (double currentPositionSeconds, double le
 {
     return lengthSeconds > 0.0
         && currentPositionSeconds >= juce::jmax (0.0, lengthSeconds - previewRestartThresholdSeconds);
+}
+
+bool isMelBandRoformerWorkflow (const juce::String& modelPreset)
+{
+    return modelPreset == melBandRoformerGuitarModelPreset;
+}
+
+juce::String describeWorkflow (const juce::String& processMode,
+                               const juce::String& guitarSplitter,
+                               const juce::String& modelPreset)
+{
+    juce::ignoreUnused (guitarSplitter);
+
+    if (isMelBandRoformerWorkflow (modelPreset))
+        return "Mel Guitar + Lead/Rhythm";
+    if (processMode == "stems-only")
+        return "6 Stems Only";
+    if (processMode == "guitar-only")
+        return "Guitar Split Only";
+    return "6 Stems + Lead/Rhythm";
+}
+
+juce::String runActionLabel (const juce::String& processMode,
+                             const juce::String& guitarSplitter,
+                             const juce::String& modelPreset)
+{
+    juce::ignoreUnused (guitarSplitter);
+
+    if (isMelBandRoformerWorkflow (modelPreset))
+        return "Split With Mel Guitar";
+    if (processMode == "stems-only")
+        return "Split To 6 Stems";
+    if (processMode == "guitar-only")
+        return "Split Guitar Only";
+    return "Split To 6 Stems + Lead/Rhythm";
 }
 
 void styleVerticalScrollBar (juce::ScrollBar& scrollBar, float thumbAlpha = 0.36f)
@@ -225,21 +261,21 @@ void paintTrackListRow (juce::Graphics& g,
     auto outerBounds = bounds.toFloat().reduced (6.0f, 6.0f);
     const auto cornerSize = 20.0f;
 
-    g.setColour ((rowIsSelected ? Theme::accent() : juce::Colours::black).withAlpha (rowIsSelected ? 0.05f : 0.10f));
+    g.setColour ((rowIsSelected ? Theme::accent() : juce::Colours::black).withAlpha (rowIsSelected ? 0.08f : 0.12f));
     g.fillRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
 
-    g.setColour (rowIsSelected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f)
+    g.setColour (rowIsSelected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.12f)
                                : Theme::panel());
     g.fillRoundedRectangle (outerBounds, cornerSize);
 
     if (rowIsSelected)
     {
         auto selectionWash = outerBounds.reduced (1.5f);
-        g.setColour (Theme::accent().withAlpha (0.10f));
+        g.setColour (Theme::accent().withAlpha (0.16f));
         g.fillRoundedRectangle (selectionWash, cornerSize - 2.0f);
     }
 
-    g.setColour (rowIsSelected ? Theme::focusRing().withAlpha (0.56f) : Theme::hairline().withAlpha (0.64f));
+    g.setColour (rowIsSelected ? Theme::focusRing().withAlpha (0.62f) : Theme::hairline().withAlpha (0.74f));
     g.drawRoundedRectangle (outerBounds, cornerSize, 1.0f);
 
     auto content = outerBounds.reduced (16.0f, 14.0f);
@@ -281,14 +317,13 @@ void paintTrackListRow (juce::Graphics& g,
 class TrackListRowComponent final : public juce::Component
 {
 public:
-    TrackListRowComponent()
+    TrackListRowComponent() : moreButton ("trackRowMore", BinaryData::icon_more_svg, BinaryData::icon_more_svgSize)
     {
         setInterceptsMouseClicks (false, true);
         moreButton.getProperties().set ("textOnlyButton", true);
         moreButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         moreButton.setColour (juce::TextButton::buttonOnColourId, juce::Colours::transparentBlack);
-        moreButton.setColour (juce::TextButton::textColourOffId, Theme::textMuted().withAlpha (0.85f));
-        moreButton.setColour (juce::TextButton::textColourOnId, Theme::accentSoft());
+        moreButton.setTooltip ("Track actions");
         addAndMakeVisible (moreButton);
         moreButton.onClick = [this]
         {
@@ -320,8 +355,8 @@ public:
         track = newTrack;
         rowSelected = shouldShowSelected;
         onDeleteTrack = std::move (deleteHandler);
-        moreButton.setColour (juce::TextButton::textColourOffId,
-                              rowSelected ? Theme::text().withAlpha (0.78f) : Theme::textMuted().withAlpha (0.82f));
+        moreButton.setIconColours (rowSelected ? Theme::text().withAlpha (0.80f) : Theme::textMuted().withAlpha (0.85f),
+                                   Theme::accentSoft());
         if (contentChanged || selectionChanged)
             repaint();
     }
@@ -334,14 +369,14 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced (14, 10);
-        auto moreArea = area.removeFromRight (40);
-        moreButton.setBounds (moreArea.withHeight (24).withCentre (moreArea.getCentre()));
+        auto moreArea = area.removeFromRight (36);
+        moreButton.setBounds (moreArea.withHeight (28).withCentre (moreArea.getCentre()));
     }
 
 private:
     TrackMetadata track;
     bool rowSelected = false;
-    juce::TextButton moreButton { "..." };
+    Icons::IconButton moreButton;
     std::function<void(const juce::String&)> onDeleteTrack;
 };
 
@@ -604,16 +639,30 @@ void SearchHeader::paint (juce::Graphics& g)
     g.setColour (Theme::panel());
     g.fillRoundedRectangle (bounds, 18.0f);
 
-    const auto outline = searchEditor.hasKeyboardFocus (true)
-                           ? Theme::focusRing().withAlpha (0.56f)
-                           : Theme::hairline().withAlpha (0.64f);
+    const auto focused = searchEditor.hasKeyboardFocus (true);
+    const auto outline = focused ? Theme::focusRing().withAlpha (0.60f)
+                                 : Theme::hairline().withAlpha (0.70f);
     g.setColour (outline);
     g.drawRoundedRectangle (bounds, 18.0f, 1.0f);
+
+    const auto iconCentre = juce::Point<float> (19.0f, getHeight() * 0.5f);
+    const auto ringRadius = 5.0f;
+    g.setColour (focused ? Theme::accentSoft().withAlpha (0.95f) : Theme::textMuted().withAlpha (0.90f));
+    g.drawEllipse (juce::Rectangle<float> (iconCentre.x - ringRadius,
+                                           iconCentre.y - ringRadius,
+                                           ringRadius * 2.0f,
+                                           ringRadius * 2.0f),
+                   1.7f);
+
+    juce::Path handle;
+    handle.startNewSubPath (iconCentre.x + ringRadius - 1.2f, iconCentre.y + ringRadius - 1.2f);
+    handle.lineTo (iconCentre.x + ringRadius + 3.2f, iconCentre.y + ringRadius + 3.2f);
+    g.strokePath (handle, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void SearchHeader::resized()
 {
-    searchEditor.setBounds (getLocalBounds().reduced (12, 7));
+    searchEditor.setBounds (getLocalBounds().reduced (12, 7).withTrimmedLeft (22));
 }
 
 void SearchHeader::clear()
@@ -813,10 +862,6 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleButton (fasterButton, Theme::panelAlt(), Theme::text());
     styleButton (localButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
     styleButton (mvsepButton, Theme::panelAlt(), Theme::text());
-    styleButton (previewPlayButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.10f), Theme::text());
-    styleButton (previewStopButton, Theme::panelAlt(), Theme::text());
-    styleButton (previewLoopButton, Theme::panelAlt(), Theme::text());
-    styleButton (previewReturnButton, Theme::panelAlt(), Theme::text());
     styleButton (speed35Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed50Button, Theme::panelAlt(), Theme::textMuted());
     styleButton (speed75Button, Theme::panelAlt(), Theme::textMuted());
@@ -831,12 +876,35 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     for (auto* button : { &chooseInputButton, &chooseOutputButton, &runButton, &openOutputButton,
                           &openLogButton, &openHistoryOutputButton, &openHistoryLogButton, &openHistoryManifestButton,
                           &refreshMvsepButton, &audioSettingsButton, &ultraButton, &balancedButton, &fasterButton, &localButton, &mvsepButton,
-                          &previewPlayButton, &previewStopButton, &previewLoopButton, &previewReturnButton,
                           &speed35Button, &speed50Button, &speed75Button, &speed85Button, &speed100Button })
         addAndMakeVisible (*button);
 
-    runButton.getProperties().set ("primaryAction", true);
+    for (auto* button : { &previewPlayButton, &previewStopButton, &previewLoopButton, &previewReturnButton })
+        addAndMakeVisible (*button);
+
     previewPlayButton.getProperties().set ("primaryAction", true);
+    previewPlayButton.setColour (juce::TextButton::buttonColourId, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.14f));
+    previewPlayButton.setColour (juce::TextButton::buttonOnColourId, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.14f));
+    previewPlayButton.setIconColours (Theme::text(), Theme::text());
+    previewPlayButton.setAlternateIcon (BinaryData::icon_pause_svg, BinaryData::icon_pause_svgSize);
+    previewPlayButton.setTooltip ("Play or pause the preview (Space)");
+
+    previewStopButton.setColour (juce::TextButton::buttonColourId, Theme::panelAlt());
+    previewStopButton.setColour (juce::TextButton::buttonOnColourId, Theme::panelAlt());
+    previewStopButton.setIconColours (Theme::text().withAlpha (0.92f), Theme::text());
+    previewStopButton.setTooltip ("Stop");
+
+    previewLoopButton.setColour (juce::TextButton::buttonColourId, Theme::panelAlt());
+    previewLoopButton.setColour (juce::TextButton::buttonOnColourId, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.12f));
+    previewLoopButton.setIconColours (Theme::text().withAlpha (0.92f), Theme::accentSoft());
+    previewLoopButton.setTooltip ("Toggle loop for the selected range");
+
+    previewReturnButton.setColour (juce::TextButton::buttonColourId, Theme::panelAlt());
+    previewReturnButton.setColour (juce::TextButton::buttonOnColourId, Theme::panelAlt());
+    previewReturnButton.setIconColours (Theme::text().withAlpha (0.92f), Theme::text());
+    previewReturnButton.setTooltip ("Return to start");
+
+    runButton.getProperties().set ("primaryAction", true);
     cancelButton.setVisible (false);
 
     for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox })
@@ -1051,18 +1119,20 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     fasterButton.onClick = [this] { audioProcessor.setSelectedPreset ("faster"); setPresetButtonState(); };
     localButton.onClick = [this]
     {
+        audioProcessor.setSelectedModelPreset ("default");
         audioProcessor.setSelectedProcessMode ("stems-only");
         audioProcessor.setSelectedGuitarSplitter ("local");
         setWorkflowButtonState();
-        runButton.setButtonText ("Split To 6 Stems");
+        runButton.setButtonText (runActionLabel ("stems-only", "local", audioProcessor.getSelectedModelPreset()));
         statusLabel.setText ("Workflow selected: 6 stems only. No MVSep credits will be used.", juce::dontSendNotification);
     };
     mvsepButton.onClick = [this]
     {
+        audioProcessor.setSelectedModelPreset ("default");
         audioProcessor.setSelectedProcessMode ("full");
         audioProcessor.setSelectedGuitarSplitter ("mvsep");
         setWorkflowButtonState();
-        runButton.setButtonText ("Split To 6 Stems + Lead/Rhythm");
+        runButton.setButtonText (runActionLabel ("full", "mvsep", audioProcessor.getSelectedModelPreset()));
         statusLabel.setText ("Workflow selected: 6 stems plus MVSep lead/rhythm split. This will use MVSep credits.", juce::dontSendNotification);
         refreshMvsepAccountInfo();
     };
@@ -1102,7 +1172,13 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     cachedStatus = audioProcessor.getBackendBridge().getStatus();
     setPresetButtonState();
     setWorkflowButtonState();
-    runButton.setButtonText (audioProcessor.getSelectedProcessMode() == "stems-only" ? "Split To 6 Stems" : "Split To 6 Stems + Lead/Rhythm");
+    runButton.setButtonText (
+        runActionLabel (
+            audioProcessor.getSelectedProcessMode(),
+            audioProcessor.getSelectedGuitarSplitter(),
+            audioProcessor.getSelectedModelPreset()
+        )
+    );
     refreshHistory (true);
     refreshMvsepAccountInfo();
     refreshSettingsSummary();
@@ -1326,11 +1402,11 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     const auto progressCardHeight = juce::jlimit (124, 152, juce::roundToInt ((float) action.getHeight() * 0.22f));
     progressCardBounds = action.removeFromTop (progressCardHeight);
     auto progress = progressCardBounds.reduced (12, 12);
-    statusLabel.setBounds (progress.removeFromTop (24));
+    statusLabel.setBounds (progress.removeFromTop (22));
     progress.removeFromTop (4);
-    stepsLabel.setBounds (progress.removeFromTop (54));
-    progress.removeFromTop (6);
-    progressBar.setBounds (progress.removeFromTop (16));
+    stepsLabel.setBounds (progress.removeFromTop (40));
+    progress.removeFromTop (4);
+    progressBar.setBounds (progress.removeFromTop (26));
 
     action.removeFromTop (10);
     const auto transportCardHeight = juce::jlimit (138, 174, juce::roundToInt ((float) action.getHeight() * 0.48f));
@@ -1338,13 +1414,13 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     auto transportPanel = transportCardBounds.reduced (10, 10);
 
     auto transportRow = transportPanel.removeFromTop (44);
-    previewPlayButton.setBounds (transportRow.removeFromLeft (144));
+    previewPlayButton.setBounds (transportRow.removeFromLeft (62));
     transportRow.removeFromLeft (8);
-    previewStopButton.setBounds (transportRow.removeFromLeft (98));
+    previewStopButton.setBounds (transportRow.removeFromLeft (54));
     transportRow.removeFromLeft (8);
-    previewLoopButton.setBounds (transportRow.removeFromLeft (98));
+    previewLoopButton.setBounds (transportRow.removeFromLeft (54));
     transportRow.removeFromLeft (8);
-    previewReturnButton.setBounds (transportRow.removeFromLeft (76));
+    previewReturnButton.setBounds (transportRow.removeFromLeft (54));
 
     transportPanel.removeFromTop (8);
     auto transportMeta = transportPanel.removeFromTop (18);
@@ -1816,6 +1892,7 @@ void GuitarStemSplitAudioProcessorEditor::showSplitConfigurationDialog()
     configuration.inputFile = audioProcessor.getSelectedInputFile();
     configuration.outputDirectory = audioProcessor.getSelectedOutputDirectory();
     configuration.preset = audioProcessor.getSelectedPreset();
+    configuration.modelPreset = audioProcessor.getSelectedModelPreset();
     configuration.processMode = audioProcessor.getSelectedProcessMode();
     configuration.guitarSplitter = audioProcessor.getSelectedGuitarSplitter();
     configuration.outputFormat = audioProcessor.getSelectedOutputFormat();
@@ -1830,7 +1907,7 @@ void GuitarStemSplitAudioProcessorEditor::showSplitConfigurationDialog()
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (dialog.release());
     options.dialogTitle = "Add Song to Split";
-    options.dialogBackgroundColour = juce::Colour (0xff1A1A1A);
+    options.dialogBackgroundColour = Theme::panel();
     options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = false;
     options.resizable = true;
@@ -1859,6 +1936,7 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
         audioProcessor.setSelectedOutputDirectory (resolvedOutputDirectory);
 
     audioProcessor.setSelectedPreset (configuration.preset);
+    audioProcessor.setSelectedModelPreset (configuration.modelPreset);
     audioProcessor.setSelectedProcessMode (configuration.processMode);
     audioProcessor.setSelectedGuitarSplitter (configuration.guitarSplitter);
     audioProcessor.setSelectedOutputFormat (configuration.outputFormat);
@@ -1874,7 +1952,8 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
     pending.manifestPath = resolvedOutputDirectory.getChildFile ("manifest.json").getFullPathName();
     pending.outputDirectory = resolvedOutputDirectory.getFullPathName();
     pending.status = "Processing";
-    pending.summary = configuration.processMode + " / " + configuration.guitarSplitter + " / " + configuration.outputFormat;
+    pending.summary = describeWorkflow (configuration.processMode, configuration.guitarSplitter, configuration.modelPreset)
+                    + " / " + configuration.outputFormat.toUpperCase();
     pending.success = false;
 
     if (searchHeader.getText().isNotEmpty())
@@ -1887,7 +1966,7 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
     rebuildVisibleTrackList();
     loadTrackPreview (pending);
 
-    runButton.setButtonText (configuration.processMode == "stems-only" ? "Split To 6 Stems" : "Split To 6 Stems + Lead/Rhythm");
+    runButton.setButtonText (runActionLabel (configuration.processMode, configuration.guitarSplitter, configuration.modelPreset));
 
     if (! audioProcessor.launchCurrentJob())
     {
@@ -1994,18 +2073,24 @@ void GuitarStemSplitAudioProcessorEditor::setPresetButtonState()
 
 void GuitarStemSplitAudioProcessorEditor::setWorkflowButtonState()
 {
-    const auto stemsOnly = audioProcessor.getSelectedProcessMode() == "stems-only";
+    const auto modelPreset = audioProcessor.getSelectedModelPreset();
+    const auto stemsOnly = audioProcessor.getSelectedProcessMode() == "stems-only" && ! isMelBandRoformerWorkflow (modelPreset);
     styleButton (localButton, stemsOnly ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
                  Theme::text());
-    styleButton (mvsepButton, ! stemsOnly ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
+    styleButton (mvsepButton,
+                 audioProcessor.getSelectedProcessMode() == "full" && ! isMelBandRoformerWorkflow (modelPreset)
+                     ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f)
+                     : Theme::panel(),
                  Theme::text());
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::currentWorkflowLabel() const
 {
-    if (audioProcessor.getSelectedProcessMode() == "stems-only")
-        return "6 Stems Only";
-    return "6 Stems + Lead/Rhythm";
+    return describeWorkflow (
+        audioProcessor.getSelectedProcessMode(),
+        audioProcessor.getSelectedGuitarSplitter(),
+        audioProcessor.getSelectedModelPreset()
+    );
 }
 
 void GuitarStemSplitAudioProcessorEditor::setActiveTab (EditorTab tab)
@@ -2258,10 +2343,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
     previewStopButton.setEnabled (loaded);
     previewLoopButton.setEnabled (loopAvailable);
     previewReturnButton.setEnabled (loaded);
-    previewPlayButton.setButtonText (previewPlaybackActive ? "Pause" : "Play");
-    styleButton (previewLoopButton,
-                 loopEnabled && loopAvailable ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
-                 Theme::text());
+    previewPlayButton.setAlternateActive (previewPlaybackActive);
+    previewLoopButton.setToggleState (loopEnabled && loopAvailable, juce::dontSendNotification);
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
@@ -3426,6 +3509,10 @@ juce::String GuitarStemSplitAudioProcessorEditor::buildRunningSummary (const Bac
     {
         parts.add ("Preparing");
     }
+    else if (status.phase == "stage-1" && status.message.isNotEmpty())
+    {
+        parts.add (status.message);
+    }
     else if (status.phase == "finalize")
     {
         parts.add ("Finalizing");
@@ -3469,7 +3556,18 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
         return "pending";
     };
 
-    if (audioProcessor.getSelectedProcessMode() == "stems-only")
+    if (isMelBandRoformerWorkflow (audioProcessor.getSelectedModelPreset()))
+    {
+        stepsLabel.setText(
+            "Workflow: Mel Guitar + Lead/Rhythm\n"
+            "1. Prepare: " + phaseState ("prepare") + "\n"
+            "2. Mel guitar isolate: " + phaseState ("stage-1") + "\n"
+            "3. Local lead/rhythm split: " + phaseState ("stage-2") + "\n"
+            "4. Finalize export: " + phaseState ("finalize"),
+            juce::dontSendNotification
+        );
+    }
+    else if (audioProcessor.getSelectedProcessMode() == "stems-only")
     {
         stepsLabel.setText(
             "Workflow: 6 Stems Only\n"
@@ -3497,7 +3595,7 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
         manifestLabel.setText (
             "Preset: " + audioProcessor.getSelectedPreset()
             + "  |  Workflow: " + currentWorkflowLabel()
-            + "  |  Format: MP3",
+            + "  |  Format: " + audioProcessor.getSelectedOutputFormat().toUpperCase(),
             juce::dontSendNotification
         );
 

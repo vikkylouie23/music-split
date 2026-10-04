@@ -8,12 +8,15 @@
 #include <set>
 
 #include "PluginProcessor.h"
+#include "Icons.h"
 #include "RealtimeTimeStretchAudioSource.h"
 #include "SplitConfigurationDialog.h"
 #include "StemLaneView.h"
 #include "Theme.h"
 #include "TrackDatabase.h"
 #include "WaveformOverview.h"
+
+#include <BinaryData.h>
 
 #if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
@@ -274,16 +277,16 @@ private:
     juce::TextButton fasterButton { "Faster" };
     juce::TextButton localButton { "6 Stems Only" };
     juce::TextButton mvsepButton { "6 Stems + Lead/Rhythm" };
-    juce::TextButton previewPlayButton { "Play" };
-    juce::TextButton previewStopButton { "Stop" };
-    juce::TextButton previewLoopButton { "Loop" };
-    juce::TextButton previewReturnButton { "|<" };
     juce::TextButton speed35Button { "35%" };
     juce::TextButton speed50Button { "50%" };
     juce::TextButton speed75Button { "75%" };
     juce::TextButton speed85Button { "85%" };
     juce::TextButton speed100Button { "100%" };
     juce::TextButton audioSettingsButton { "Audio Settings" };
+    Icons::IconButton previewPlayButton { "PreviewPlay", BinaryData::icon_play_svg, BinaryData::icon_play_svgSize };
+    Icons::IconButton previewStopButton { "PreviewStop", BinaryData::icon_stop_svg, BinaryData::icon_stop_svgSize };
+    Icons::IconButton previewLoopButton { "PreviewLoop", BinaryData::icon_loop_svg, BinaryData::icon_loop_svgSize };
+    Icons::IconButton previewReturnButton { "PreviewReturn", BinaryData::icon_return_svg, BinaryData::icon_return_svgSize };
     juce::ComboBox outputFormatBox;
     juce::ComboBox mp3BitrateBox;
     juce::ComboBox processModeBox;

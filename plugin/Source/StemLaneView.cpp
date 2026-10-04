@@ -183,22 +183,43 @@ void StemLaneView::paint (juce::Graphics& g)
 {
     auto outerBounds = getLocalBounds().toFloat().reduced (6.0f, 6.0f);
     const auto cornerSize = 20.0f;
-    g.setColour ((selected ? Theme::accent() : juce::Colours::black).withAlpha (selected ? 0.05f : 0.10f));
+    g.setColour ((selected ? Theme::accent() : juce::Colours::black).withAlpha (selected ? 0.08f : 0.12f));
     g.fillRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
 
-    g.setColour (selected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.06f)
+    g.setColour (selected ? Theme::panelRaised().interpolatedWith (stemColourCode, 0.10f)
                           : Theme::panel());
     g.fillRoundedRectangle (outerBounds, cornerSize);
 
     if (selected)
     {
         auto selectionWash = outerBounds.reduced (1.5f);
-        g.setColour (Theme::accent().withAlpha (0.08f));
+        g.setColour (stemColourCode.withAlpha (0.12f));
         g.fillRoundedRectangle (selectionWash, cornerSize - 2.0f);
     }
 
-    g.setColour (selected ? Theme::focusRing().withAlpha (0.56f) : Theme::hairline().withAlpha (0.64f));
+    if (stemColourCode.isTransparent())
+    {
+        g.setColour (selected ? Theme::focusRing().withAlpha (0.60f) : Theme::hairline().withAlpha (0.70f));
+    }
+    else
+    {
+        // Tint the lane border toward the stem colour so the coding reads even
+        // when the lane is idle, and strongly when selected.
+        const auto baseBorder = selected ? stemColourCode.withAlpha (0.72f)
+                                         : Theme::hairline().interpolatedWith (stemColourCode, 0.34f).withAlpha (0.90f);
+        g.setColour (baseBorder);
+    }
     g.drawRoundedRectangle (outerBounds, cornerSize, 1.0f);
+
+    if (! stemColourCode.isTransparent())
+    {
+        auto indicator = juce::Rectangle<float> (outerBounds.getX() + 9.0f,
+                                                 outerBounds.getCentreY() - 17.0f,
+                                                 4.0f,
+                                                 34.0f);
+        g.setColour (stemColourCode.withAlpha (selected ? 0.95f : 0.60f));
+        g.fillRoundedRectangle (indicator, 2.0f);
+    }
 }
 
 void StemLaneView::mouseDown (const juce::MouseEvent& event)
@@ -214,13 +235,9 @@ void StemLaneView::setStemName (juce::String newName)
     stemFileLabel.setText (currentStemFile.existsAsFile() ? currentStemFile.getFileName() : "No file loaded",
                            juce::dontSendNotification);
 
-    const auto upper = stemName.toUpperCase();
-    if (upper.contains ("RHYTHM"))
-        waveformView.setWaveformAppearance (Theme::accent(), 0.60f, 0.72f);
-    else if (upper.contains ("LEAD"))
-        waveformView.setWaveformAppearance (Theme::accentSoft(), 0.88f, 0.94f);
-    else
-        waveformView.setWaveformAppearance (Theme::accent(), 0.76f, 0.86f);
+    stemColourCode = Theme::stemColour (stemName);
+    waveformView.setWaveformAppearance (stemColourCode, 0.72f, 0.86f);
+    repaint();
 }
 
 void StemLaneView::setStemFile (const juce::File& file)
@@ -238,6 +255,7 @@ void StemLaneView::clearStem()
 {
     currentStemFile = juce::File();
     stemName.clear();
+    stemColourCode = juce::Colours::transparentBlack;
     stemNameLabel.setText ("Stem", juce::dontSendNotification);
     stemFileLabel.setText ("No file loaded", juce::dontSendNotification);
     soloed = false;
@@ -289,11 +307,15 @@ const juce::String& StemLaneView::getStemName() const noexcept
 
 void StemLaneView::refreshButtonAppearance()
 {
+    const auto idleFill = Theme::panelRaised().interpolatedWith (Theme::panel(), 0.55f);
+    const auto soloFill = stemColourCode.isTransparent()
+                              ? Theme::accent().withAlpha (0.85f)
+                              : stemColourCode.withAlpha (0.88f);
     styleTrackButton (soloButton,
-                      soloed ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panelRaised().interpolatedWith (Theme::panel(), 0.55f),
-                      soloed ? Theme::text() : Theme::text().withAlpha (0.86f));
+                      soloed ? soloFill : idleFill,
+                      soloed ? juce::Colours::black : Theme::text().withAlpha (0.86f));
     styleTrackButton (muteButton,
-                      muted ? Theme::panelRaised().interpolatedWith (Theme::danger(), 0.10f) : Theme::panelRaised().interpolatedWith (Theme::panel(), 0.55f),
+                      muted ? Theme::panelRaised().interpolatedWith (Theme::danger(), 0.16f) : idleFill,
                       muted ? Theme::text() : Theme::text().withAlpha (0.86f));
     soloButton.setButtonText ("S");
     muteButton.setButtonText ("M");

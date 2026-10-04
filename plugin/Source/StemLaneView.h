@@ -38,6 +38,7 @@ private:
     WaveformOverview waveformView;
     juce::File currentStemFile;
     juce::String stemName;
+    juce::Colour stemColourCode { juce::Colours::transparentBlack };
     bool soloed = false;
     bool muted = false;
     bool selected = false;

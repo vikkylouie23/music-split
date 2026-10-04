@@ -11,6 +11,7 @@ public:
         juce::File inputFile;
         juce::File outputDirectory;
         juce::String preset { "ultra-clean" };
+        juce::String modelPreset { "default" };
         juce::String device { "auto" };
         juce::String outputFormat { "mp3" };
         juce::String guitarSplitter { "local" };

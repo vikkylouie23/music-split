@@ -2,6 +2,9 @@
 
 namespace
 {
+constexpr auto defaultModelPreset = "default";
+constexpr auto melBandRoformerGuitarModelPreset = "mel-band-roformer-guitar";
+
 juce::File defaultOutputDirectoryForInput (const juce::File& inputFile)
 {
     if (! inputFile.existsAsFile())
@@ -28,6 +31,39 @@ void styleDialogButton (juce::TextButton& button, juce::Colour fill, juce::Colou
     button.setColour (juce::TextButton::textColourOffId, text);
     button.setColour (juce::TextButton::textColourOnId, text);
 }
+
+void styleDialogPathEditor (juce::TextEditor& editor, juce::Colour textColour)
+{
+    editor.setMultiLine (true);
+    editor.setReadOnly (true);
+    editor.setScrollbarsShown (true);
+    editor.setPopupMenuEnabled (true);
+    editor.setCaretVisible (false);
+    editor.setSelectAllWhenFocused (true);
+    editor.setFont (Theme::bodyFont (13.0f));
+    editor.setColour (juce::TextEditor::backgroundColourId, Theme::panel());
+    editor.setColour (juce::TextEditor::outlineColourId, Theme::hairline().withAlpha (0.72f));
+    editor.setColour (juce::TextEditor::focusedOutlineColourId, Theme::focusRing().withAlpha (0.82f));
+    editor.setColour (juce::TextEditor::shadowColourId, juce::Colours::transparentBlack);
+    editor.setColour (juce::TextEditor::textColourId, textColour);
+    editor.setColour (juce::TextEditor::highlightColourId, Theme::accent().withAlpha (0.18f));
+    editor.setColour (juce::TextEditor::highlightedTextColourId, Theme::text());
+    editor.setColour (juce::CaretComponent::caretColourId, juce::Colours::transparentBlack);
+}
+
+bool isMelWorkflow (const SplitConfiguration& configuration)
+{
+    return configuration.modelPreset == melBandRoformerGuitarModelPreset;
+}
+
+juce::String workflowActionLabel (const SplitConfiguration& configuration)
+{
+    if (isMelWorkflow (configuration))
+        return "Start Mel Guitar + Lead/Rhythm";
+    if (configuration.processMode == "stems-only")
+        return "Start Split To 6 Stems";
+    return "Start Split To 6 Stems + Lead/Rhythm";
+}
 } // namespace
 
 SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialConfiguration)
@@ -35,7 +71,7 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
 {
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
-    setSize (640, 600);
+    setSize (760, 660);
 
     if (configuration.inputFile.existsAsFile() && configuration.outputDirectory == juce::File())
         configuration.outputDirectory = defaultOutputDirectoryForInput (configuration.inputFile);
@@ -51,7 +87,7 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
 
     sourceSectionLabel.setText ("Source", juce::dontSendNotification);
     presetSectionLabel.setText ("Preset", juce::dontSendNotification);
-    workflowSectionLabel.setText ("Split Level", juce::dontSendNotification);
+    workflowSectionLabel.setText ("Workflow", juce::dontSendNotification);
     outputSectionLabel.setText ("Export", juce::dontSendNotification);
     for (auto* label : { &sourceSectionLabel, &presetSectionLabel, &workflowSectionLabel, &outputSectionLabel })
     {
@@ -59,10 +95,10 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
         addAndMakeVisible (*label);
     }
 
-    styleDialogLabel (inputPathLabel, 13.0f, Theme::text());
-    styleDialogLabel (outputPathLabel, 13.0f, Theme::textMuted());
-    addAndMakeVisible (inputPathLabel);
-    addAndMakeVisible (outputPathLabel);
+    styleDialogPathEditor (inputPathEditor, Theme::text());
+    styleDialogPathEditor (outputPathEditor, Theme::textMuted());
+    addAndMakeVisible (inputPathEditor);
+    addAndMakeVisible (outputPathEditor);
 
     styleDialogButton (chooseSongButton, Theme::panelAlt(), Theme::text());
     styleDialogButton (chooseFolderButton, Theme::panelAlt(), Theme::text());
@@ -70,14 +106,16 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
     styleDialogButton (balancedButton, Theme::panelAlt(), Theme::text());
     styleDialogButton (fasterButton, Theme::panelAlt(), Theme::text());
     styleDialogButton (stemsOnlyButton, Theme::panelAlt(), Theme::text());
+    styleDialogButton (melGuitarButton, Theme::panelAlt(), Theme::text());
     styleDialogButton (fullSplitButton, Theme::panelAlt(), Theme::text());
     styleDialogButton (startButton, Theme::accent(), juce::Colours::black);
     styleDialogButton (cancelButton, Theme::panelAlt(), Theme::text());
     stemsOnlyButton.setButtonText ("6 Stems Only");
+    melGuitarButton.setButtonText ("Mel Guitar + Lead/Rhythm");
     fullSplitButton.setButtonText ("6 Stems + Lead/Rhythm");
 
     for (auto* button : { &chooseSongButton, &chooseFolderButton, &ultraButton, &balancedButton, &fasterButton,
-                          &stemsOnlyButton, &fullSplitButton, &startButton, &cancelButton })
+                          &stemsOnlyButton, &melGuitarButton, &fullSplitButton, &startButton, &cancelButton })
         addAndMakeVisible (*button);
 
     outputFormatBox.addItem ("MP3", 1);
@@ -102,7 +140,17 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
 
     stemsOnlyButton.onClick = [this]
     {
+        configuration.modelPreset = defaultModelPreset;
         configuration.processMode = "stems-only";
+        configuration.guitarSplitter = "local";
+        refreshButtonStates();
+        updateStartButtonLabel();
+    };
+
+    melGuitarButton.onClick = [this]
+    {
+        configuration.modelPreset = melBandRoformerGuitarModelPreset;
+        configuration.processMode = "guitar-only";
         configuration.guitarSplitter = "local";
         refreshButtonStates();
         updateStartButtonLabel();
@@ -110,6 +158,7 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
 
     fullSplitButton.onClick = [this]
     {
+        configuration.modelPreset = defaultModelPreset;
         configuration.processMode = "full";
         configuration.guitarSplitter = "mvsep";
         refreshButtonStates();
@@ -158,17 +207,19 @@ SplitConfigurationDialog::~SplitConfigurationDialog()
 void SplitConfigurationDialog::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
-    g.setColour (juce::Colour (0xff1A1A1A));
-    g.fillRoundedRectangle (bounds, 16.0f);
-    g.setColour (juce::Colour (0xff333333));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), 16.0f, 1.0f);
+    g.setColour (Theme::panelRaised().interpolatedWith (Theme::panel(), 0.40f));
+    g.fillRoundedRectangle (bounds, 18.0f);
+    g.setColour (Theme::hairline().withAlpha (0.85f));
+    g.drawRoundedRectangle (bounds.reduced (0.5f), 18.0f, 1.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.drawRoundedRectangle (bounds.reduced (2.0f), 16.0f, 1.0f);
 }
 
 void SplitConfigurationDialog::resized()
 {
     constexpr int sidePadding = 24;
     constexpr int labelHeight = 18;
-    constexpr int pathHeight = 30;
+    constexpr int pathHeight = 64;
     constexpr int standardButtonHeight = 42;
     constexpr int workflowButtonHeight = 50;
     constexpr int sectionGap = 6;
@@ -185,12 +236,12 @@ void SplitConfigurationDialog::resized()
     sourceSectionLabel.setBounds (bounds.removeFromTop (labelHeight));
     bounds.removeFromTop (sectionGap);
 
-    inputPathLabel.setBounds (bounds.removeFromTop (pathHeight));
+    inputPathEditor.setBounds (bounds.removeFromTop (pathHeight));
     bounds.removeFromTop (6);
     chooseSongButton.setBounds (bounds.removeFromTop (standardButtonHeight));
     bounds.removeFromTop (rowGap);
 
-    outputPathLabel.setBounds (bounds.removeFromTop (pathHeight));
+    outputPathEditor.setBounds (bounds.removeFromTop (pathHeight));
     bounds.removeFromTop (6);
     chooseFolderButton.setBounds (bounds.removeFromTop (standardButtonHeight));
     bounds.removeFromTop (14);
@@ -213,8 +264,10 @@ void SplitConfigurationDialog::resized()
 
     auto workflowRow = bounds.removeFromTop (workflowButtonHeight);
     const auto workflowGap = 12;
-    const auto workflowWidth = (workflowRow.getWidth() - workflowGap) / 2;
+    const auto workflowWidth = (workflowRow.getWidth() - workflowGap * 2) / 3;
     stemsOnlyButton.setBounds (workflowRow.removeFromLeft (workflowWidth));
+    workflowRow.removeFromLeft (workflowGap);
+    melGuitarButton.setBounds (workflowRow.removeFromLeft (workflowWidth));
     workflowRow.removeFromLeft (workflowGap);
     fullSplitButton.setBounds (workflowRow);
     bounds.removeFromTop (14);
@@ -249,11 +302,14 @@ void SplitConfigurationDialog::refreshButtonStates()
                        configuration.preset == "faster" ? Theme::accentSoft() : Theme::panelAlt(),
                        configuration.preset == "faster" ? juce::Colours::black : Theme::text());
     styleDialogButton (stemsOnlyButton,
-                       configuration.processMode == "stems-only" ? Theme::accentSoft() : Theme::panelAlt(),
-                       configuration.processMode == "stems-only" ? juce::Colours::black : Theme::text());
+                       configuration.processMode == "stems-only" && ! isMelWorkflow (configuration) ? Theme::accentSoft() : Theme::panelAlt(),
+                       configuration.processMode == "stems-only" && ! isMelWorkflow (configuration) ? juce::Colours::black : Theme::text());
+    styleDialogButton (melGuitarButton,
+                       isMelWorkflow (configuration) ? Theme::accentSoft() : Theme::panelAlt(),
+                       isMelWorkflow (configuration) ? juce::Colours::black : Theme::text());
     styleDialogButton (fullSplitButton,
-                       configuration.processMode == "full" ? Theme::accentSoft() : Theme::panelAlt(),
-                       configuration.processMode == "full" ? juce::Colours::black : Theme::text());
+                       configuration.processMode == "full" && ! isMelWorkflow (configuration) ? Theme::accentSoft() : Theme::panelAlt(),
+                       configuration.processMode == "full" && ! isMelWorkflow (configuration) ? juce::Colours::black : Theme::text());
 
     startButton.setEnabled (configuration.inputFile.existsAsFile());
     mp3BitrateBox.setEnabled (configuration.outputFormat == "mp3");
@@ -261,24 +317,24 @@ void SplitConfigurationDialog::refreshButtonStates()
 
 void SplitConfigurationDialog::refreshPathLabels()
 {
-    inputPathLabel.setText (
-        configuration.inputFile.existsAsFile()
-          ? configuration.inputFile.getFullPathName()
-          : "No source file selected",
-        juce::dontSendNotification);
+    const auto inputText = configuration.inputFile.existsAsFile()
+                             ? configuration.inputFile.getFullPathName()
+                             : "No source file selected";
+    const auto outputText = configuration.outputDirectory.getFullPathName().isNotEmpty()
+                              ? configuration.outputDirectory.getFullPathName()
+                              : "Default export folder will follow the source file";
 
-    outputPathLabel.setText (
-        configuration.outputDirectory.getFullPathName().isNotEmpty()
-          ? configuration.outputDirectory.getFullPathName()
-          : "Default export folder will follow the source file",
-        juce::dontSendNotification);
+    inputPathEditor.setText (inputText, juce::dontSendNotification);
+    outputPathEditor.setText (outputText, juce::dontSendNotification);
+    inputPathEditor.setCaretPosition (0);
+    outputPathEditor.setCaretPosition (0);
+    inputPathEditor.setTooltip (inputText);
+    outputPathEditor.setTooltip (outputText);
 }
 
 void SplitConfigurationDialog::updateStartButtonLabel()
 {
-    startButton.setButtonText (configuration.processMode == "stems-only"
-                                 ? "Start Split To 6 Stems"
-                                 : "Start Split To 6 Stems + Lead/Rhythm");
+    startButton.setButtonText (workflowActionLabel (configuration));
 }
 
 void SplitConfigurationDialog::chooseInputFile()

@@ -103,6 +103,7 @@ void GuitarStemSplitAudioProcessor::getStateInformation (juce::MemoryBlock& dest
     root.setProperty ("selectedInputFile", selectedInputFile.getFullPathName(), nullptr);
     root.setProperty ("selectedOutputDirectory", selectedOutputDirectory.getFullPathName(), nullptr);
     root.setProperty ("selectedPreset", selectedPreset, nullptr);
+    root.setProperty ("selectedModelPreset", selectedModelPreset, nullptr);
     root.setProperty ("selectedGuitarSplitter", selectedGuitarSplitter, nullptr);
     root.setProperty ("selectedOutputFormat", selectedOutputFormat, nullptr);
     root.setProperty ("selectedProcessMode", selectedProcessMode, nullptr);
@@ -128,6 +129,7 @@ void GuitarStemSplitAudioProcessor::setStateInformation (const void* data, int s
         selectedInputFile = juce::File (restored.getProperty ("selectedInputFile").toString());
         selectedOutputDirectory = juce::File (restored.getProperty ("selectedOutputDirectory").toString());
         selectedPreset = restored.getProperty ("selectedPreset", "ultra-clean").toString();
+        selectedModelPreset = restored.getProperty ("selectedModelPreset", "default").toString();
         selectedGuitarSplitter = restored.getProperty ("selectedGuitarSplitter", "local").toString();
         selectedOutputFormat = restored.getProperty ("selectedOutputFormat", "mp3").toString();
         selectedProcessMode = restored.getProperty ("selectedProcessMode", "full").toString();
@@ -189,6 +191,16 @@ void GuitarStemSplitAudioProcessor::setSelectedPreset (juce::String presetName)
 juce::String GuitarStemSplitAudioProcessor::getSelectedPreset() const
 {
     return selectedPreset;
+}
+
+void GuitarStemSplitAudioProcessor::setSelectedModelPreset (juce::String modelPreset)
+{
+    selectedModelPreset = std::move (modelPreset);
+}
+
+juce::String GuitarStemSplitAudioProcessor::getSelectedModelPreset() const
+{
+    return selectedModelPreset;
 }
 
 void GuitarStemSplitAudioProcessor::setSelectedGuitarSplitter (juce::String splitterName)
@@ -329,6 +341,7 @@ bool GuitarStemSplitAudioProcessor::launchCurrentJob()
     request.inputFile = selectedInputFile;
     request.outputDirectory = outputDirectory;
     request.preset = selectedPreset;
+    request.modelPreset = selectedModelPreset;
     request.device = "auto";
     request.outputFormat = selectedOutputFormat;
     request.guitarSplitter = selectedGuitarSplitter;

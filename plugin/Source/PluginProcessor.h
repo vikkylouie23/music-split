@@ -47,6 +47,9 @@ public:
     void setSelectedPreset (juce::String presetName);
     juce::String getSelectedPreset() const;
 
+    void setSelectedModelPreset (juce::String modelPreset);
+    juce::String getSelectedModelPreset() const;
+
     void setSelectedGuitarSplitter (juce::String splitterName);
     juce::String getSelectedGuitarSplitter() const;
 
@@ -95,6 +98,7 @@ private:
     juce::File selectedInputFile;
     juce::File selectedOutputDirectory;
     juce::String selectedPreset { "ultra-clean" };
+    juce::String selectedModelPreset { "default" };
     juce::String selectedGuitarSplitter { "local" };
     juce::String selectedOutputFormat { "mp3" };
     juce::String selectedProcessMode { "stems-only" };

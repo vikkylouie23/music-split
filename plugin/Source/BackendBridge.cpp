@@ -74,6 +74,7 @@ bool BackendBridge::start (const Request& request)
     appendToSessionLog ("Input: " + request.inputFile.getFullPathName());
     appendToSessionLog ("Output: " + request.outputDirectory.getFullPathName());
     appendToSessionLog ("Preset: " + request.preset + " | Device: " + request.device + " | Format: " + request.outputFormat);
+    appendToSessionLog ("Model preset: " + request.modelPreset);
     appendToSessionLog ("Guitar splitter: " + request.guitarSplitter);
     appendToSessionLog(
         "Process mode: " + request.processMode
@@ -345,6 +346,8 @@ juce::StringArray BackendBridge::buildCommandLine (const Request& request, const
     args.add (request.outputDirectory.getFullPathName());
     args.add ("--preset");
     args.add (request.preset);
+    args.add ("--model-preset");
+    args.add (request.modelPreset);
     args.add ("--device");
     args.add (request.device);
     args.add ("--output-format");
