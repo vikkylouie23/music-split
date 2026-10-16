@@ -192,6 +192,10 @@ private:
     void startUrlImport (const juce::StringArray& urls,
                          const juce::String& format,
                          const juce::String& cookiesFromBrowser);
+    void searchTracksAsync (const juce::String& query,
+                            const juce::String& source,
+                            std::function<void(const juce::Array<juce::var>& results)> onResults,
+                            std::function<void(const juce::String& error)> onError);
     void startPreviewPlayback();
     void beginCountIn();
     void finishCountInAndPlay();

@@ -248,6 +248,15 @@ YouTube and Bilibili links are supported. b23.tv short links are resolved automa
 and `--cookies-from-browser safari|chrome|edge|firefox` (or the dialog checkbox) lets the
 importer reuse a browser session for login-required content.
 
+The import dialog can also search directly:
+
+```bash
+guitar-stem-split search-urls --query "hotel california solo" --source bilibili --limit 8
+```
+
+Search returns metadata only (no download); pick results in the dialog to add them to the
+import queue.
+
 ### Plugin formats and language
 
 - CMake now builds **Standalone + VST3 + AU** targets (signing/notarization not yet configured).

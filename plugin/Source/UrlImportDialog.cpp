@@ -18,49 +18,92 @@ void styleDialogButton (juce::TextButton& button, juce::Colour fill, juce::Colou
     button.setColour (juce::TextButton::textColourOffId, text);
     button.setColour (juce::TextButton::textColourOnId, text);
 }
+
+void styleDialogEditor (juce::TextEditor& editor, juce::Colour textColour)
+{
+    editor.setFont (Theme::bodyFont (13.5f));
+    editor.setColour (juce::TextEditor::backgroundColourId, Theme::panel());
+    editor.setColour (juce::TextEditor::outlineColourId, Theme::hairline().withAlpha (0.72f));
+    editor.setColour (juce::TextEditor::focusedOutlineColourId, Theme::focusRing().withAlpha (0.82f));
+    editor.setColour (juce::TextEditor::textColourId, textColour);
+    editor.setColour (juce::TextEditor::highlightColourId, Theme::accent().withAlpha (0.18f));
+    editor.setColour (juce::TextEditor::highlightedTextColourId, Theme::text());
+}
+
+juce::String formatDuration (const juce::var& seconds)
+{
+    if (! (seconds.isInt() || seconds.isDouble()))
+        return {};
+    const auto totalSeconds = (int) seconds;
+    if (totalSeconds <= 0)
+        return {};
+    const auto minutes = totalSeconds / 60;
+    const auto rest = totalSeconds % 60;
+    return juce::String (minutes) + ":" + juce::String (rest).paddedLeft ('0', 2);
+}
 }
 
 UrlImportDialog::UrlImportDialog()
+    : resultsList ("results", this)
 {
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
-    setSize (640, 400);
+    setSize (680, 580);
 
     titleLabel.setText (Strings::tr ("Import from URL"), juce::dontSendNotification);
     titleLabel.setFont (Theme::headlineFont (22.0f));
     titleLabel.setColour (juce::Label::textColourId, Theme::text());
     addAndMakeVisible (titleLabel);
 
-    subtitleLabel.setText (Strings::tr ("Paste one or more links (YouTube / Bilibili), one per line. Downloads run locally via yt-dlp."),
+    subtitleLabel.setText (Strings::tr ("Search YouTube or Bilibili, or paste links. Downloads run locally via yt-dlp."),
                            juce::dontSendNotification);
     styleDialogLabel (subtitleLabel, 13.5f, Theme::textMuted());
     addAndMakeVisible (subtitleLabel);
 
+    styleDialogEditor (searchEditor, Theme::text());
+    searchEditor.setMultiLine (false);
+    searchEditor.setReturnKeyStartsNewLine (false);
+    searchEditor.setTextToShowWhenEmpty (Strings::tr ("Search for a song or artist"), Theme::textMuted().withAlpha (0.7f));
+    searchEditor.onReturnKey = [this] { startSearch(); };
+    addAndMakeVisible (searchEditor);
+
+    searchSourceBox.addItem ("YouTube", 1);
+    searchSourceBox.addItem ("Bilibili", 2);
+    searchSourceBox.setSelectedId (1, juce::dontSendNotification);
+    addAndMakeVisible (searchSourceBox);
+
+    styleDialogButton (searchButton, Theme::panelAlt(), Theme::text());
+    searchButton.onClick = [this] { startSearch(); };
+    addAndMakeVisible (searchButton);
+
+    styleDialogLabel (searchStatusLabel, 12.0f, Theme::textMuted());
+    addAndMakeVisible (searchStatusLabel);
+
+    resultsList.setColour (juce::ListBox::backgroundColourId, Theme::panel());
+    resultsList.setColour (juce::ListBox::outlineColourId, Theme::hairline().withAlpha (0.5f));
+    resultsList.setOutlineThickness (1);
+    resultsList.setMultipleSelectionEnabled (true);
+    addAndMakeVisible (resultsList);
+
+    styleDialogLabel (pasteSectionLabel, 12.0f, Theme::accentSoft());
+    pasteSectionLabel.setText (Strings::tr ("Or paste links (one per line)"), juce::dontSendNotification);
+    addAndMakeVisible (pasteSectionLabel);
+
+    styleDialogEditor (urlEditor, Theme::text());
+    urlEditor.setMultiLine (true);
+    urlEditor.setReturnKeyStartsNewLine (true);
+    urlEditor.setScrollbarsShown (true);
+    urlEditor.setTextToShowWhenEmpty ("https://...", Theme::textMuted().withAlpha (0.7f));
+    urlEditor.onTextChange = [this] { refreshButtonStates(); };
+    addAndMakeVisible (urlEditor);
+
     styleDialogLabel (urlLabel, 12.0f, Theme::accentSoft());
-    urlLabel.setText (Strings::tr ("URLs (one per line)"), juce::dontSendNotification);
+    urlLabel.setText (Strings::tr ("URLs"), juce::dontSendNotification);
     addAndMakeVisible (urlLabel);
 
     styleDialogLabel (formatLabel, 12.0f, Theme::accentSoft());
     formatLabel.setText (Strings::tr ("Format"), juce::dontSendNotification);
     addAndMakeVisible (formatLabel);
-
-    styleDialogLabel (noteLabel, 12.0f, Theme::textMuted());
-    noteLabel.setText (Strings::tr ("MP3 / FLAC conversion requires ffmpeg (brew install ffmpeg). YouTube and Bilibili links are supported."),
-                       juce::dontSendNotification);
-    addAndMakeVisible (noteLabel);
-
-    urlEditor.setMultiLine (true);
-    urlEditor.setReturnKeyStartsNewLine (true);
-    urlEditor.setScrollbarsShown (true);
-    urlEditor.setFont (Theme::bodyFont (14.0f));
-    urlEditor.setColour (juce::TextEditor::backgroundColourId, Theme::panel());
-    urlEditor.setColour (juce::TextEditor::outlineColourId, Theme::hairline().withAlpha (0.72f));
-    urlEditor.setColour (juce::TextEditor::focusedOutlineColourId, Theme::focusRing().withAlpha (0.82f));
-    urlEditor.setColour (juce::TextEditor::textColourId, Theme::text());
-    urlEditor.setColour (juce::TextEditor::highlightColourId, Theme::accent().withAlpha (0.18f));
-    urlEditor.setColour (juce::TextEditor::highlightedTextColourId, Theme::text());
-    urlEditor.onTextChange = [this] { refreshButtonStates(); };
-    addAndMakeVisible (urlEditor);
 
     formatBox.addItem ("MP3", 1);
     formatBox.addItem ("WAV", 2);
@@ -83,6 +126,11 @@ UrlImportDialog::UrlImportDialog()
     cookieBrowserBox.setSelectedId (1, juce::dontSendNotification);
     cookieBrowserBox.setEnabled (false);
     addAndMakeVisible (cookieBrowserBox);
+
+    styleDialogLabel (noteLabel, 12.0f, Theme::textMuted());
+    noteLabel.setText (Strings::tr ("MP3 / FLAC conversion requires ffmpeg (brew install ffmpeg)."),
+                       juce::dontSendNotification);
+    addAndMakeVisible (noteLabel);
 
     styleDialogButton (importButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.18f), Theme::text());
     styleDialogButton (cancelButton, Theme::panelAlt(), Theme::textMuted());
@@ -107,21 +155,36 @@ void UrlImportDialog::resized()
 {
     auto bounds = getLocalBounds().reduced (26);
     titleLabel.setBounds (bounds.removeFromTop (30));
-    subtitleLabel.setBounds (bounds.removeFromTop (36));
+    subtitleLabel.setBounds (bounds.removeFromTop (22));
     bounds.removeFromTop (10);
-    urlLabel.setBounds (bounds.removeFromTop (16));
+
+    auto searchRow = bounds.removeFromTop (32);
+    searchButton.setBounds (searchRow.removeFromRight (92));
+    searchRow.removeFromRight (8);
+    searchSourceBox.setBounds (searchRow.removeFromRight (110));
+    searchRow.removeFromRight (8);
+    searchEditor.setBounds (searchRow);
+
     bounds.removeFromTop (4);
-    urlEditor.setBounds (bounds.removeFromTop (96));
-    bounds.removeFromTop (12);
-    formatLabel.setBounds (bounds.removeFromTop (16));
+    searchStatusLabel.setBounds (bounds.removeFromTop (16));
     bounds.removeFromTop (4);
-    formatBox.setBounds (bounds.removeFromTop (30).removeFromLeft (140));
+    resultsList.setBounds (bounds.removeFromTop (150));
+    bounds.removeFromTop (10);
+
+    pasteSectionLabel.setBounds (bounds.removeFromTop (16));
+    bounds.removeFromTop (4);
+    urlLabel.setBounds (0, 0, 0, 0);
+    urlEditor.setBounds (bounds.removeFromTop (76));
     bounds.removeFromTop (12);
-    auto cookieRow = bounds.removeFromTop (26);
-    useCookiesToggle.setBounds (cookieRow.removeFromLeft (320));
-    cookieRow.removeFromLeft (10);
-    cookieBrowserBox.setBounds (cookieRow.removeFromLeft (130));
-    bounds.removeFromTop (8);
+
+    auto formatRow = bounds.removeFromTop (28);
+    formatLabel.setBounds (formatRow.removeFromLeft (48));
+    formatBox.setBounds (formatRow.removeFromLeft (120));
+    formatRow.removeFromLeft (12);
+    useCookiesToggle.setBounds (formatRow.removeFromLeft (330));
+    formatRow.removeFromLeft (8);
+    cookieBrowserBox.setBounds (formatRow.removeFromLeft (120));
+    bounds.removeFromTop (10);
     noteLabel.setBounds (bounds.removeFromTop (18));
 
     auto buttons = getLocalBounds().reduced (26).removeFromBottom (40);
@@ -130,9 +193,99 @@ void UrlImportDialog::resized()
     cancelButton.setBounds (buttons.removeFromRight (110));
 }
 
-void UrlImportDialog::refreshButtonStates()
+int UrlImportDialog::getNumRows()
 {
-    importButton.setEnabled (urlEditor.getText().trim().isNotEmpty());
+    return searchResults.size();
+}
+
+void UrlImportDialog::paintListBoxItem (int rowNumber, juce::Graphics& g, int width, int height, bool rowIsSelected)
+{
+    if (rowNumber < 0 || rowNumber >= searchResults.size())
+        return;
+
+    auto* object = searchResults[rowNumber].getDynamicObject();
+    if (object == nullptr)
+        return;
+
+    if (rowIsSelected)
+        g.fillAll (Theme::accent().withAlpha (0.14f));
+
+    const auto title = object->getProperty ("title").toString();
+    const auto uploader = object->getProperty ("uploader").toString();
+    const auto duration = formatDuration (object->getProperty ("duration_seconds"));
+    const auto source = object->getProperty ("source").toString();
+
+    auto bounds = juce::Rectangle<int> (0, 0, width, height).reduced (10, 6);
+    g.setColour (Theme::text());
+    g.setFont (Theme::bodyFont (13.5f));
+    g.drawFittedText (title, bounds.removeFromTop (18), juce::Justification::centredLeft, 1);
+
+    juce::StringArray meta;
+    if (uploader.isNotEmpty())
+        meta.add (uploader);
+    if (source.isNotEmpty())
+        meta.add (source == "bilibili" ? "Bilibili" : "YouTube");
+    if (duration.isNotEmpty())
+        meta.add (duration);
+
+    g.setColour (Theme::textMuted());
+    g.setFont (Theme::bodyFont (11.5f));
+    g.drawFittedText (meta.joinIntoString ("  ·  "), bounds, juce::Justification::centredLeft, 1);
+}
+
+void UrlImportDialog::selectedRowsChanged (int)
+{
+    refreshButtonStates();
+}
+
+void UrlImportDialog::startSearch()
+{
+    if (onSearch == nullptr)
+        return;
+
+    const auto query = searchEditor.getText().trim();
+    if (query.isEmpty())
+        return;
+
+    const auto source = searchSourceBox.getSelectedId() == 2 ? juce::String ("bilibili") : juce::String ("youtube");
+    searchButton.setEnabled (false);
+    searchButton.setButtonText (Strings::tr ("Searching..."));
+    searchStatusLabel.setText (Strings::tr ("Searching..."), juce::dontSendNotification);
+
+    juce::Component::SafePointer<UrlImportDialog> safeThis (this);
+    onSearch (query, source,
+              [safeThis] (const juce::Array<juce::var>& results)
+              {
+                  if (safeThis != nullptr)
+                      safeThis->applySearchResults (results);
+              },
+              [safeThis] (const juce::String& error)
+              {
+                  if (safeThis != nullptr)
+                      safeThis->applySearchError (error);
+              });
+}
+
+void UrlImportDialog::applySearchResults (const juce::Array<juce::var>& results)
+{
+    searchResults = results;
+    resultsList.deselectAllRows();
+    resultsList.updateContent();
+    resultsList.repaint();
+    searchButton.setEnabled (true);
+    searchButton.setButtonText (Strings::tr ("Search"));
+    searchStatusLabel.setText (
+        results.isEmpty() ? Strings::tr ("No results.")
+                          : juce::String (results.size()) + " " + Strings::tr ("results"),
+        juce::dontSendNotification);
+    refreshButtonStates();
+}
+
+void UrlImportDialog::applySearchError (const juce::String& error)
+{
+    searchButton.setEnabled (true);
+    searchButton.setButtonText (Strings::tr ("Search"));
+    searchStatusLabel.setText (Strings::tr ("Search failed: ") + error.substring (0, 160), juce::dontSendNotification);
 }
 
 void UrlImportDialog::closeDialog (int resultCode)
@@ -147,6 +300,16 @@ void UrlImportDialog::closeDialog (int resultCode)
                 urls.add (trimmed);
         }
 
+        const auto selectedRows = resultsList.getSelectedRows();
+        for (int index = 0; index < selectedRows.size(); ++index)
+        {
+            const auto row = selectedRows[index];
+            if (row >= 0 && row < searchResults.size())
+                if (auto* object = searchResults[row].getDynamicObject())
+                    urls.add (object->getProperty ("url").toString());
+        }
+
+        urls.removeDuplicates (false);
         const auto cookies = useCookiesToggle.getToggleState()
                                  ? cookieBrowserBox.getText().toLowerCase()
                                  : juce::String();
@@ -156,4 +319,11 @@ void UrlImportDialog::closeDialog (int resultCode)
         onCancel();
     if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
         dialog->exitModalState (resultCode);
+}
+
+void UrlImportDialog::refreshButtonStates()
+{
+    const auto hasPasted = urlEditor.getText().trim().isNotEmpty();
+    const auto hasSelection = resultsList.getSelectedRows().size() > 0;
+    importButton.setEnabled (hasPasted || hasSelection);
 }

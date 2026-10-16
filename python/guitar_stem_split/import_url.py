@@ -4,6 +4,18 @@ import shutil
 from pathlib import Path
 
 SHORT_LINK_HOSTS = {"b23.tv", "www.b23.tv"}
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+)
+
+
+def default_http_headers(url: str) -> dict[str, str]:
+    """Browser-like headers; bilibili rejects requests without them (HTTP 412)."""
+    headers = {"User-Agent": BROWSER_USER_AGENT}
+    if "bilibili.com" in url or "b23.tv" in url:
+        headers["Referer"] = "https://www.bilibili.com/"
+    return headers
 
 
 def resolve_short_url(url: str, *, timeout_seconds: float = 10.0) -> str:
@@ -66,6 +78,7 @@ def download_audio_from_url(
         "noprogress": quiet,
         "noplaylist": True,
         "restrictfilenames": True,
+        "http_headers": default_http_headers(resolved_url),
     }
     if cookies_from_browser:
         options["cookiesfrombrowser"] = tuple(cookies_from_browser.split(":"))

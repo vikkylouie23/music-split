@@ -178,6 +178,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reuse browser cookies (e.g. safari, chrome, 'chrome:Profile 1') for login-required content.",
     )
 
+    search_urls = subparsers.add_parser(
+        "search-urls",
+        help="Search YouTube or Bilibili for tracks (metadata only, no download).",
+    )
+    search_urls.add_argument("--query", required=True)
+    search_urls.add_argument("--source", default="youtube", choices=["youtube", "bilibili"])
+    search_urls.add_argument("--limit", type=int, default=8)
+
     return parser
 
 
@@ -412,6 +420,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Import failed: {exc}", file=sys.stderr)
             return 2
         print(json.dumps({"file": downloaded.as_posix()}, indent=2))
+        return 0
+
+    if args.command == "search-urls":
+        from .search_urls import search_tracks
+
+        try:
+            results = search_tracks(args.query, source=args.source, limit=args.limit)
+        except (RuntimeError, ValueError) as exc:
+            print(f"Search failed: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(results, ensure_ascii=False, indent=2))
         return 0
 
     parser.print_help()

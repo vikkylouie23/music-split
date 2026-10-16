@@ -1,5 +1,11 @@
 # Changelog
 
+## competitive-p2-search-2026-10-16
+
+- In-app search: the import dialog now searches YouTube and Bilibili (`ytsearch` / `bilisearch`), lists results with title, uploader and duration, and imports any number of selected rows plus pasted links.
+- Bilibili search fixes: browser-like headers avoid HTTP 412, and flat search entries get their titles resolved lazily (bilibili's flat results carry ids only).
+- New `search-urls` CLI command (metadata only) backing the dialog; live-verified against YouTube and Bilibili; 69 Python tests green.
+
 ## competitive-p2-import-queue-bilibili-2026-10-16
 
 - Import queue: the URL dialog accepts multiple links (one per line) and downloads them sequentially in the background with per-item progress; clicking the Import Link button again cancels after the current item.

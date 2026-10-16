@@ -2562,6 +2562,13 @@ void GuitarStemSplitAudioProcessorEditor::showUrlImportDialog()
     {
         startUrlImport (urls, format, cookiesFromBrowser);
     };
+    dialog->onSearch = [this] (const juce::String& query,
+                               const juce::String& source,
+                               std::function<void (const juce::Array<juce::var>&)> onResults,
+                               std::function<void (const juce::String&)> onError)
+    {
+        searchTracksAsync (query, source, std::move (onResults), std::move (onError));
+    };
 
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (dialog.release());
@@ -2572,7 +2579,7 @@ void GuitarStemSplitAudioProcessorEditor::showUrlImportDialog()
     options.resizable = false;
     options.componentToCentreAround = this;
     if (auto* window = options.launchAsync())
-        window->setResizeLimits (640, 400, 640, 400);
+        window->setResizeLimits (680, 580, 680, 580);
 }
 
 void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArray& urls,
@@ -2733,6 +2740,78 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             safeThis->statusLabel.setText (summary, juce::dontSendNotification);
             safeThis->audioProcessor.setSelectedInputFile (first);
             safeThis->showSplitConfigurationDialog();
+        });
+    }).detach();
+}
+
+void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String& query,
+                                                             const juce::String& source,
+                                                             std::function<void (const juce::Array<juce::var>&)> onResults,
+                                                             std::function<void (const juce::String&)> onError)
+{
+    const auto runtime = resolvePreviewStretchRuntime();
+    const auto pythonRoot = runtime.pythonRoot;
+    const auto sitePackages = runtime.sitePackages;
+    const auto pythonExecutable = runtime.pythonExecutable;
+
+    std::thread ([query, source, pythonRoot, sitePackages, pythonExecutable,
+                  onResults = std::move (onResults), onError = std::move (onError)]() mutable
+    {
+        juce::StringArray cmd;
+        juce::StringArray pythonPathEntries;
+        pythonPathEntries.add (pythonRoot.getFullPathName());
+        if (sitePackages.isDirectory())
+            pythonPathEntries.add (sitePackages.getFullPathName());
+
+        cmd.add ("/usr/bin/env");
+        cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+        cmd.add (pythonExecutable.getFullPathName());
+        cmd.add ("-m");
+        cmd.add ("guitar_stem_split");
+        cmd.add ("search-urls");
+        cmd.add ("--query");
+        cmd.add (query);
+        cmd.add ("--source");
+        cmd.add (source);
+        cmd.add ("--limit");
+        cmd.add ("8");
+
+        juce::ChildProcess process;
+        if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        {
+            juce::MessageManager::callAsync ([onError]() mutable
+            {
+                onError ("Unable to start the search command.");
+            });
+            return;
+        }
+
+        process.waitForProcessToFinish (-1);
+        const auto output = process.readAllProcessOutput();
+        if (process.getExitCode() != 0)
+        {
+            auto lastLine = output.trim();
+            const auto lastNewline = lastLine.lastIndexOfChar ('\n');
+            if (lastNewline >= 0)
+                lastLine = lastLine.substring (lastNewline + 1).trim();
+            if (lastLine.startsWith ("Search failed:"))
+                lastLine = lastLine.fromFirstOccurrenceOf ("Search failed:", false, false).trim();
+            juce::MessageManager::callAsync ([onError, lastLine]() mutable
+            {
+                onError (lastLine.isNotEmpty() ? lastLine : "The search failed.");
+            });
+            return;
+        }
+
+        const auto jsonStart = output.indexOfChar ('[');
+        const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
+        juce::Array<juce::var> results;
+        if (auto* array = parsed.getArray())
+            results = *array;
+
+        juce::MessageManager::callAsync ([onResults, results]() mutable
+        {
+            onResults (results);
         });
     }).detach();
 }
