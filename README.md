@@ -195,6 +195,35 @@ curl -X POST http://127.0.0.1:8331/jobs -H 'Content-Type: application/json' \
 
 Model downloads and weight files are SHA-256 verified via `models/model_checksums.json`.
 
+### Practice package export
+
+Turn a completed run into a portable practice package with an offline single-file player:
+
+```bash
+guitar-stem-split practice-package --manifest-dir /absolute/path/output
+```
+
+The package contains the instrument alone, the backing track, the original, the lead/rhythm
+guitar pair when available, and `player.html` with per-track switching, A-B loop and
+pitch-preserved slow-down.
+
+### Dual-guitar L/R split
+
+When the guitar stem is dual-panned (two guitars left and right), split them apart:
+
+```bash
+guitar-stem-split lr-split --guitar /absolute/path/song_guitar.wav
+```
+
+### Workspace state
+
+Persist per-song practice state (volume, solo/mute, loop, speed, key) in history:
+
+```bash
+guitar-stem-split workspace-state save --entry <history-id-or-md5> --state-file state.json
+guitar-stem-split workspace-state load --entry <history-id-or-md5>
+```
+
 ## Tests
 
 Run the lightweight Python regression suite with the bundled runtime:

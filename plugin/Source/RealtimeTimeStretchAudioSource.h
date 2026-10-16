@@ -16,6 +16,9 @@ public:
     void setRate (double newRate);
     double getRate() const noexcept;
 
+    void setPitchSemiTones (int semiTones);
+    int getPitchSemiTones() const noexcept;
+
     void reset();
 
     bool isAvailable() const noexcept;

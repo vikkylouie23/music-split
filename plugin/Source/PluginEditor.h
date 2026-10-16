@@ -181,6 +181,7 @@ private:
     void refreshPreviewState();
     void refreshTransportButtons();
     void refreshSpeedButtons();
+    void refreshTransposeBox();
     void refreshStemLanes();
     void updateStemLanePlayheads();
     void refreshStemSelectionVisuals();
@@ -255,6 +256,7 @@ private:
     juce::Label transportStatusLabel;
     juce::Label transportTimeLabel;
     juce::Label playbackSpeedLabel;
+    juce::Label transposeLabel;
     juce::Label masterVolumeLabel;
     juce::Label emptyTrackStateLabel;
 
@@ -289,6 +291,7 @@ private:
     Icons::IconButton previewReturnButton { "PreviewReturn", BinaryData::icon_return_svg, BinaryData::icon_return_svgSize };
     juce::ComboBox outputFormatBox;
     juce::ComboBox mp3BitrateBox;
+    juce::ComboBox transposeBox;
     juce::ComboBox processModeBox;
     juce::ComboBox historyBox;
 
@@ -353,6 +356,7 @@ private:
     bool lastPreviewBypassed = false;
     double selectedPlaybackRate = 1.0;
     double requestedPlaybackRate = 1.0;
+    int selectedTransposeSemiTones = 0;
     bool previewStretchBusy = false;
     double masterTimelineSeconds = 0.0;
     double masterTimelineAnchorSeconds = 0.0;

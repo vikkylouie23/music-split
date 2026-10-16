@@ -40,6 +40,26 @@ class PreviewStretchTests(unittest.TestCase):
             self.assertEqual(stretched_audio.shape[1], 2)
             self.assertGreater(stretched_audio.shape[0], stereo.shape[0])
 
+    def test_stretch_audio_pitch_shift_moves_sine_frequency(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            sample_rate = 22050
+            seconds = 1.5
+            timeline = np.arange(int(sample_rate * seconds), dtype=np.float32) / sample_rate
+            tone = (0.35 * np.sin(2.0 * np.pi * 220.0 * timeline)).astype(np.float32)
+            input_path = root / "tone.wav"
+            output_path = root / "tone_shifted.wav"
+            sf.write(input_path.as_posix(), tone, sample_rate, subtype="FLOAT")
+
+            stretch_audio(input_path, output_path, rate=1.0, semitones=12)
+
+            shifted, sr = sf.read(output_path.as_posix(), always_2d=True, dtype="float32")
+            self.assertEqual(sr, sample_rate)
+            crossings = int(np.count_nonzero(np.diff(np.signbit(shifted[:, 0]))) / 2)
+            estimated_hz = crossings / seconds
+            self.assertGreater(estimated_hz, 300.0)
+            self.assertLess(estimated_hz, 580.0)
+
 
 if __name__ == "__main__":
     unittest.main()

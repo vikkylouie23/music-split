@@ -23,16 +23,28 @@ def load_audio_for_stretch(input_file: Path) -> tuple[np.ndarray, int]:
     return np.ascontiguousarray(channels_first, dtype=np.float32), int(sample_rate)
 
 
-def stretch_audio(input_file: Path, output_file: Path, rate: float) -> None:
+def _shift_pitch_per_channel(channels_first: np.ndarray, sample_rate: int, semitones: int) -> np.ndarray:
+    shifted_channels: list[np.ndarray] = []
+    for channel in channels_first:
+        shifted = librosa.effects.pitch_shift(y=channel, sr=sample_rate, n_steps=semitones)
+        shifted_channels.append(np.asarray(shifted, dtype=np.float32))
+    return np.asarray(shifted_channels, dtype=np.float32)
+
+
+def stretch_audio(input_file: Path, output_file: Path, rate: float, semitones: int = 0) -> None:
     channels_first, sample_rate = load_audio_for_stretch(input_file)
 
     try:
         stretched = librosa.effects.time_stretch(channels_first, rate=rate)
+        if semitones:
+            stretched = _shift_pitch_per_channel(stretched, sample_rate, semitones)
         output = np.ascontiguousarray(stretched.T, dtype=np.float32)
     except Exception:
         stretched_channels: list[np.ndarray] = []
         for channel in channels_first:
             stretched_channel = librosa.effects.time_stretch(channel, rate=rate)
+            if semitones:
+                stretched_channel = librosa.effects.pitch_shift(y=stretched_channel, sr=sample_rate, n_steps=semitones)
             stretched_channels.append(np.asarray(stretched_channel, dtype=np.float32))
 
         max_length = max(channel.shape[-1] for channel in stretched_channels)
@@ -52,12 +64,13 @@ def main() -> int:
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rate", required=True, type=float)
+    parser.add_argument("--semitones", type=int, default=0)
     args = parser.parse_args()
 
     if args.rate <= 0:
         raise ValueError("rate must be > 0")
 
-    stretch_audio(args.input.resolve(), args.output.resolve(), args.rate)
+    stretch_audio(args.input.resolve(), args.output.resolve(), args.rate, args.semitones)
     return 0
 
 

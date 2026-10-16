@@ -1,5 +1,12 @@
 # Changelog
 
+## competitive-p1-2026-10-16
+
+- Added practice package export (`practice-package` command): solo + backing + original (+ lead/rhythm) with a single-file offline HTML player (track switching, A-B loop, pitch-preserved slow-down).
+- Added dual-guitar L/R split (`lr-split` command): detects dual-panned guitar stems and exports left-only / right-only files.
+- Added workspace state persistence (`workspace-state` command) storing volume/solo/mute/loop/speed/key per history entry.
+- Added transpose (key shift, ±12 semitones) to both preview paths: realtime SoundTouch pitch shift in the standalone transport and `--semitones` support in the offline Python preview renderer.
+
 ## competitive-p0-2026-10-16
 
 - Added model integrity layer: `models/model_checksums.json` + `models/MODEL_LICENSES.md`, SHA-256 verification in `scripts/bootstrap_models.py` (pinned becruily commit) and before `BSRoformerStage` / `BandSplitSeparator` load.

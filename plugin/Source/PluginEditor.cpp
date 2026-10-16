@@ -123,7 +123,7 @@ juce::File getPreviewCacheDirectory()
         .getChildFile ("preview-cache");
 }
 
-juce::File buildPitchPreservedCacheFile (const juce::File& sourceFile, double rate)
+juce::File buildPitchPreservedCacheFile (const juce::File& sourceFile, double rate, int semiTones)
 {
     const auto signature = sourceFile.getFullPathName()
                          + "|"
@@ -131,7 +131,9 @@ juce::File buildPitchPreservedCacheFile (const juce::File& sourceFile, double ra
                          + "|"
                          + juce::String (sourceFile.getSize())
                          + "|"
-                         + juce::String (rate, 3);
+                         + juce::String (rate, 3)
+                         + "|"
+                         + juce::String (semiTones);
     const auto hash = juce::String (std::hash<std::string>{} (signature.toStdString()));
     return getPreviewCacheDirectory()
         .getChildFile (hash.substring (0, 2))
@@ -142,6 +144,7 @@ bool renderPitchPreservedCache (const PreviewStretchRuntime& runtime,
                                 const juce::File& sourceFile,
                                 const juce::File& outputFile,
                                 double rate,
+                                int semiTones,
                                 juce::String& errorText)
 {
     outputFile.getParentDirectory().createDirectory();
@@ -163,6 +166,11 @@ bool renderPitchPreservedCache (const PreviewStretchRuntime& runtime,
     cmd.add (outputFile.getFullPathName());
     cmd.add ("--rate");
     cmd.add (juce::String (rate, 3));
+    if (semiTones != 0)
+    {
+        cmd.add ("--semitones");
+        cmd.add (juce::String (semiTones));
+    }
 
     juce::ChildProcess process;
     if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
@@ -185,20 +193,21 @@ bool renderPitchPreservedCache (const PreviewStretchRuntime& runtime,
 bool ensurePitchPreservedCache (const PreviewStretchRuntime& runtime,
                                 const juce::File& sourceFile,
                                 double rate,
+                                int semiTones,
                                 juce::File& outputFile,
                                 juce::String& errorText)
 {
-    if (rate >= 0.999 && rate <= 1.001)
+    if (rate >= 0.999 && rate <= 1.001 && semiTones == 0)
     {
         outputFile = sourceFile;
         return true;
     }
 
-    outputFile = buildPitchPreservedCacheFile (sourceFile, rate);
+    outputFile = buildPitchPreservedCacheFile (sourceFile, rate, semiTones);
     if (outputFile.existsAsFile())
         return true;
 
-    return renderPitchPreservedCache (runtime, sourceFile, outputFile, rate, errorText);
+    return renderPitchPreservedCache (runtime, sourceFile, outputFile, rate, semiTones, errorText);
 }
 
 juce::File defaultOutputDirectoryForInput (const juce::File& inputFile)
@@ -728,6 +737,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleLabel (transportStatusLabel, 12.0f, Theme::textMuted());
     styleLabel (transportTimeLabel, 16.0f, Theme::text());
     styleLabel (playbackSpeedLabel, 11.0f, Theme::textMuted());
+    styleLabel (transposeLabel, 11.0f, Theme::textMuted());
     styleLabel (masterVolumeLabel, 11.0f, Theme::textMuted());
     styleLabel (emptyTrackStateLabel, 14.0f, Theme::textMuted(), juce::Justification::centred);
 
@@ -756,6 +766,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     transportStatusLabel.setText ("Transport idle", juce::dontSendNotification);
     transportTimeLabel.setText ("00:00 / 00:00", juce::dontSendNotification);
     playbackSpeedLabel.setText ("Playback Speed", juce::dontSendNotification);
+    transposeLabel.setText ("Key Shift", juce::dontSendNotification);
     masterVolumeLabel.setText ("MASTER VOL", juce::dontSendNotification);
     emptyTrackStateLabel.setText ("No songs processed yet. Click + to start.", juce::dontSendNotification);
 
@@ -784,6 +795,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (transportStatusLabel);
     addAndMakeVisible (transportTimeLabel);
     addAndMakeVisible (playbackSpeedLabel);
+    addAndMakeVisible (transposeLabel);
     addAndMakeVisible (masterVolumeLabel);
     addAndMakeVisible (emptyTrackStateLabel);
     originalWaveformView.setWaveformAppearance (Theme::accent(), 0.85f, 0.90f);
@@ -910,7 +922,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     runButton.getProperties().set ("primaryAction", true);
     cancelButton.setVisible (false);
 
-    for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox })
+    for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox, &transposeBox })
         addAndMakeVisible (*combo);
 
     bypassToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
@@ -956,6 +968,18 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     mp3BitrateBox.addItem ("320 kbps", 320);
     mp3BitrateBox.setSelectedId (audioProcessor.getSelectedMp3Bitrate(), juce::dontSendNotification);
     mp3BitrateBox.onChange = [this] { audioProcessor.setSelectedMp3Bitrate (mp3BitrateBox.getSelectedId()); };
+
+    for (int semitones = -12; semitones <= 12; ++semitones)
+        transposeBox.addItem (semitones > 0 ? "+" + juce::String (semitones) : juce::String (semitones), semitones + 13);
+    transposeBox.setSelectedId (13, juce::dontSendNotification);
+    transposeBox.onChange = [this]
+    {
+        const auto value = transposeBox.getText().getIntValue();
+        if (value == selectedTransposeSemiTones)
+            return;
+        selectedTransposeSemiTones = value;
+        requestPitchPreservedPreviewRate (selectedPlaybackRate);
+    };
 
     processModeBox.addItem ("Full Pipeline", 1);
     processModeBox.addItem ("Stems Only", 2);
@@ -1186,6 +1210,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     refreshTrackLibrary (true);
     refreshTransportButtons();
     refreshSpeedButtons();
+    refreshTransposeBox();
     refreshUi();
     lastPreviewBypassed = isStandalonePreviewBypassed();
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
@@ -1445,7 +1470,7 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     auto knobColumn = lowerCluster.removeFromRight (188);
     lowerCluster.removeFromRight (8);
 
-    auto speedPillRow = speedCluster.withHeight (32).withCentre (speedCluster.getCentre());
+    auto speedPillRow = speedCluster.removeFromTop (32);
     speed35Button.setBounds (speedPillRow.removeFromLeft (46));
     speedPillRow.removeFromLeft (6);
     speed50Button.setBounds (speedPillRow.removeFromLeft (46));
@@ -1455,6 +1480,12 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     speed85Button.setBounds (speedPillRow.removeFromLeft (46));
     speedPillRow.removeFromLeft (6);
     speed100Button.setBounds (speedPillRow.removeFromLeft (54));
+
+    auto transposeRow = speedCluster;
+    transposeRow.removeFromTop (2);
+    transposeLabel.setBounds (transposeRow.removeFromLeft (58));
+    transposeRow.removeFromLeft (4);
+    transposeBox.setBounds (transposeRow.removeFromLeft (62));
 
     auto knobLabel = knobColumn.removeFromTop (14);
     masterVolumeLabel.setBounds (knobLabel.withTrimmedLeft (2));
@@ -2328,6 +2359,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
 
     refreshTransportButtons();
     refreshSpeedButtons();
+    refreshTransposeBox();
     updateStemLanePlayheads();
 }
 
@@ -2382,6 +2414,16 @@ void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
     applyStyle (speed75Button, 0.75);
     applyStyle (speed85Button, 0.85);
     applyStyle (speed100Button, 1.0);
+}
+
+void GuitarStemSplitAudioProcessorEditor::refreshTransposeBox()
+{
+    const auto expectedId = selectedTransposeSemiTones + 13;
+    if (transposeBox.getSelectedId() != expectedId)
+        transposeBox.setSelectedId (expectedId, juce::dontSendNotification);
+    transposeBox.setEnabled (! previewStretchBusy);
+    transposeLabel.setColour (juce::Label::textColourId,
+                              previewStretchBusy ? Theme::textMuted().withAlpha (0.5f) : Theme::textMuted());
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
@@ -2749,7 +2791,7 @@ std::vector<size_t> GuitarStemSplitAudioProcessorEditor::collectPitchPreservedSt
 
 bool GuitarStemSplitAudioProcessorEditor::currentMonitorSelectionNeedsPitchPreservedStems (double rate) const
 {
-    if (rate >= 0.999 || rate <= 0.0)
+    if ((rate >= 0.999 || rate <= 0.0) && selectedTransposeSemiTones == 0)
         return false;
 
     for (const auto index : collectPitchPreservedStemIndicesForCurrentMonitorSelection())
@@ -2758,7 +2800,7 @@ bool GuitarStemSplitAudioProcessorEditor::currentMonitorSelectionNeedsPitchPrese
             continue;
 
         const auto& state = stemTrackStates[index];
-        const auto expectedFile = buildPitchPreservedCacheFile (state.file, rate);
+        const auto expectedFile = buildPitchPreservedCacheFile (state.file, rate, selectedTransposeSemiTones);
         if (! expectedFile.existsAsFile() || state.playbackFile != expectedFile)
             return true;
     }
@@ -2776,6 +2818,7 @@ juce::AudioSource* GuitarStemSplitAudioProcessorEditor::getDesiredPreviewAudioSo
 void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (double rate)
 {
     const auto clampedRate = juce::jlimit (0.35, 1.0, rate);
+    const auto semiTones = selectedTransposeSemiTones;
     const auto currentPosition = getSynchronizedTimelinePositionSeconds();
 
     if (! realtimeStretchSource.isAvailable())
@@ -2798,9 +2841,10 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
         previewStretchBusy = true;
         requestedPlaybackRate = clampedRate;
         refreshSpeedButtons();
+        refreshTransposeBox();
         refreshTransportButtons();
 
-        if (clampedRate >= 0.999 && clampedRate <= 1.001)
+        if (clampedRate >= 0.999 && clampedRate <= 1.001 && semiTones == 0)
         {
             for (size_t index = 0; index < stemPlaybackFiles.size(); ++index)
                 stemPlaybackFiles[index] = stemSourceFiles[index];
@@ -2812,13 +2856,13 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
         const auto runtime = resolvePreviewStretchRuntime();
         const juce::Component::SafePointer<GuitarStemSplitAudioProcessorEditor> safeThis (this);
 
-        std::thread ([safeThis, clampedRate, runtime, sourceFile, stemSourceFiles, stemPlaybackFiles, requiredStemIndices, currentPosition, resumePlayback]() mutable
+        std::thread ([safeThis, clampedRate, semiTones, runtime, sourceFile, stemSourceFiles, stemPlaybackFiles, requiredStemIndices, currentPosition, resumePlayback]() mutable
         {
             juce::File previewPlaybackFile = sourceFile;
             juce::String errorText;
 
             if (sourceFile.existsAsFile())
-                if (! ensurePitchPreservedCache (runtime, sourceFile, clampedRate, previewPlaybackFile, errorText))
+                if (! ensurePitchPreservedCache (runtime, sourceFile, clampedRate, semiTones, previewPlaybackFile, errorText))
                 {
                     juce::MessageManager::callAsync ([safeThis, errorText]()
                     {
@@ -2829,6 +2873,7 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
                         safeThis->transportStatusLabel.setText ("Stretch render failed: " + errorText, juce::dontSendNotification);
                         safeThis->refreshTransportButtons();
                         safeThis->refreshSpeedButtons();
+                        safeThis->refreshTransposeBox();
                     });
                     return;
                 }
@@ -2837,7 +2882,7 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
                 if (index < stemSourceFiles.size())
                 {
                     juce::File outputFile;
-                    if (! ensurePitchPreservedCache (runtime, stemSourceFiles[index], clampedRate, outputFile, errorText))
+                    if (! ensurePitchPreservedCache (runtime, stemSourceFiles[index], clampedRate, semiTones, outputFile, errorText))
                     {
                         juce::MessageManager::callAsync ([safeThis, errorText]()
                         {
@@ -2848,6 +2893,7 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
                             safeThis->transportStatusLabel.setText ("Stretch render failed: " + errorText, juce::dontSendNotification);
                             safeThis->refreshTransportButtons();
                             safeThis->refreshSpeedButtons();
+                            safeThis->refreshTransposeBox();
                         });
                         return;
                     }
@@ -2876,12 +2922,14 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
     requestedPlaybackRate = clampedRate;
 
     realtimeStretchSource.setRate (clampedRate);
+    realtimeStretchSource.setPitchSemiTones (semiTones);
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     setAllPreviewPositions (currentPosition);
     masterTimelineSeconds = currentPosition;
     masterTimelineAnchorSeconds = currentPosition;
     masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
     refreshSpeedButtons();
+    refreshTransposeBox();
     refreshTransportButtons();
     refreshPreviewState();
 }
@@ -2927,6 +2975,7 @@ void GuitarStemSplitAudioProcessorEditor::applyPitchPreservedPreviewRate (double
     }
 
     refreshSpeedButtons();
+    refreshTransposeBox();
     refreshTransportButtons();
     refreshPreviewState();
 }

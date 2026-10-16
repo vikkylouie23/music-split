@@ -83,6 +83,23 @@ struct RealtimeTimeStretchAudioSource::Impl
         return targetRate.load();
     }
 
+    void setPitchSemiTones (int semiTones)
+    {
+        targetPitchSemiTones.store (juce::jlimit (-12, 12, semiTones));
+
+        const juce::ScopedLock sl (stateLock);
+        if (prepared)
+        {
+            applySoundTouchSettings();
+        }
+        reset();
+    }
+
+    int getPitchSemiTones() const noexcept
+    {
+        return targetPitchSemiTones.load();
+    }
+
     void reset()
     {
         const juce::ScopedLock sl (stateLock);
@@ -155,7 +172,8 @@ struct RealtimeTimeStretchAudioSource::Impl
             return;
 
         const auto rate = targetRate.load();
-        if (std::abs (rate - 1.0) < 0.0001)
+        const auto semiTones = targetPitchSemiTones.load();
+        if (std::abs (rate - 1.0) < 0.0001 && semiTones == 0)
         {
             source->getNextAudioBlock (info);
             return;
@@ -266,10 +284,11 @@ struct RealtimeTimeStretchAudioSource::Impl
     void applySoundTouchSettings()
     {
         const auto rate = targetRate.load();
+        const auto semiTones = targetPitchSemiTones.load();
         const auto tuning = getStretchTuningForRate (rate);
 
         soundTouch.setTempo (rate);
-        soundTouch.setPitch (1.0);
+        soundTouch.setPitchSemiTones (semiTones);
         soundTouch.setSetting (SETTING_USE_QUICKSEEK, 0);
         soundTouch.setSetting (SETTING_USE_AA_FILTER, 1);
         soundTouch.setSetting (SETTING_AA_FILTER_LENGTH, tuning.aaFilterLength);
@@ -290,6 +309,7 @@ struct RealtimeTimeStretchAudioSource::Impl
     juce::AudioSource& stemsSource;
     std::atomic<juce::AudioSource*> currentInputSource { nullptr };
     std::atomic<double> targetRate { 1.0 };
+    std::atomic<int> targetPitchSemiTones { 0 };
     juce::CriticalSection stateLock;
     soundtouch::SoundTouch soundTouch;
     juce::AudioBuffer<float> processingBuffer;
@@ -313,6 +333,8 @@ void RealtimeTimeStretchAudioSource::setInputSource (juce::AudioSource* newSourc
 juce::AudioSource* RealtimeTimeStretchAudioSource::getInputSource() const noexcept      { return impl->getInputSource(); }
 void RealtimeTimeStretchAudioSource::setRate (double newRate)                           { impl->setRate (newRate); }
 double RealtimeTimeStretchAudioSource::getRate() const noexcept                         { return impl->getRate(); }
+void RealtimeTimeStretchAudioSource::setPitchSemiTones (int semiTones)                  { impl->setPitchSemiTones (semiTones); }
+int RealtimeTimeStretchAudioSource::getPitchSemiTones() const noexcept                  { return impl->getPitchSemiTones(); }
 void RealtimeTimeStretchAudioSource::reset()                                            { impl->reset(); }
 bool RealtimeTimeStretchAudioSource::isAvailable() const noexcept                       { return impl->isAvailable(); }
 juce::String RealtimeTimeStretchAudioSource::getLastError() const                       { return impl->getLastError(); }

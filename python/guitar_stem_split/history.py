@@ -140,3 +140,54 @@ def summarize_manifest_exports(manifest: dict[str, Any]) -> dict[str, Any]:
         "guitar_detail_count": len(guitar_detail) if isinstance(guitar_detail, dict) else 0,
         "guitar_split_hash": guitar_split_hash,
     }
+
+
+def upsert_workspace_state(entry_id: str, state: dict[str, Any], *, target: Path | None = None) -> dict[str, Any] | None:
+    """Merge practice workspace state (volume/solo/mute/loop/speed/key) into a history entry."""
+    history_path = target or history_file()
+    if not history_path.exists():
+        return None
+
+    with _history_lock(history_path):
+        try:
+            entries = json.loads(history_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(entries, list):
+            return None
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("id", "")) == entry_id or str(entry.get("input_md5", "")) == entry_id:
+                existing = entry.get("workspace")
+                merged = dict(existing) if isinstance(existing, dict) else {}
+                merged.update(state)
+                entry["workspace"] = merged
+                entry["workspace_updated_at"] = time.time()
+                tmp = history_path.with_name(f"{history_path.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, history_path)
+                return merged
+    return None
+
+
+def load_workspace_state(entry_id: str, *, target: Path | None = None) -> dict[str, Any] | None:
+    history_path = target or history_file()
+    if not history_path.exists():
+        return None
+
+    with _history_lock(history_path):
+        try:
+            entries = json.loads(history_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(entries, list):
+            return None
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("id", "")) == entry_id or str(entry.get("input_md5", "")) == entry_id:
+                workspace = entry.get("workspace")
+                return dict(workspace) if isinstance(workspace, dict) else None
+    return None

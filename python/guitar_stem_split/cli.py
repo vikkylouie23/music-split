@@ -135,6 +135,31 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path.home() / ".guitar_stem_split" / "daemon-jobs",
     )
 
+    package = subparsers.add_parser(
+        "practice-package",
+        help="Build an offline practice package (solo + backing + original + single-file HTML player).",
+    )
+    package.add_argument("--manifest-dir", required=True, type=Path, help="Directory containing manifest.json.")
+    package.add_argument("--output", type=Path, help="Package output directory.")
+    package.add_argument("--target", default="guitar", choices=["guitar", "vocals", "drums", "bass", "piano"])
+    package.add_argument("--format", default="mp3", choices=["mp3", "wav", "flac"])
+    package.add_argument("--bitrate", type=int, default=192)
+    package.add_argument("--no-original", action="store_true")
+
+    lr_split = subparsers.add_parser(
+        "lr-split",
+        help="Split a dual-panned guitar stem into left-only / right-only files.",
+    )
+    lr_split.add_argument("--guitar", required=True, type=Path, help="Guitar stem audio file.")
+    lr_split.add_argument("--output", type=Path, help="Output directory (defaults to the stem's folder).")
+    lr_split.add_argument("--format", default="wav", choices=["mp3", "wav", "flac"])
+    lr_split.add_argument("--min-width", type=float, default=0.55)
+
+    workspace = subparsers.add_parser("workspace-state", help="Save or load practice workspace state in history.")
+    workspace.add_argument("action", choices=["save", "load"])
+    workspace.add_argument("--entry", required=True, help="History entry id or input MD5.")
+    workspace.add_argument("--state-file", type=Path, help="JSON file with the state to save (save only).")
+
     return parser
 
 
@@ -295,6 +320,63 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"Separation daemon listening on http://{args.host}:{args.port} (jobs dir: {args.jobs_dir})")
         serve_forever(args.host, args.port, args.jobs_dir)
+        return 0
+
+    if args.command == "practice-package":
+        from .practice_package import build_practice_package
+
+        manifest_dir = args.manifest_dir.resolve()
+        manifest_path = manifest_dir / "manifest.json"
+        if not manifest_path.exists():
+            print(f"No manifest.json found in {manifest_dir}")
+            return 1
+        package_manifest = build_practice_package(
+            manifest_path,
+            output_dir=args.output,
+            target=args.target,
+            output_format=args.format,
+            bitrate=args.bitrate,
+            include_original=not args.no_original,
+        )
+        print(json.dumps(package_manifest, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "lr-split":
+        from .lr_split import split_guitar_lr
+
+        guitar_file = args.guitar.resolve()
+        output_dir = (args.output or guitar_file.parent).resolve()
+        result = split_guitar_lr(
+            guitar_file,
+            output_dir,
+            min_width=args.min_width,
+            output_format=args.format,
+        )
+        print(json.dumps(
+            {
+                "produced": result.produced,
+                "reason": result.reason,
+                "stereo_width": result.stereo_width,
+                "files": {name: path.as_posix() for name, path in result.files.items()},
+            },
+            indent=2,
+        ))
+        return 0
+
+    if args.command == "workspace-state":
+        from .history import load_workspace_state, upsert_workspace_state
+
+        if args.action == "save":
+            if args.state_file is None:
+                print("--state-file is required for save.")
+                return 1
+            state = json.loads(args.state_file.read_text(encoding="utf-8"))
+            merged = upsert_workspace_state(args.entry, state)
+            print(json.dumps(merged, indent=2, ensure_ascii=False))
+            return 0 if merged is not None else 1
+
+        state = load_workspace_state(args.entry)
+        print(json.dumps(state or {}, indent=2, ensure_ascii=False))
         return 0
 
     parser.print_help()
