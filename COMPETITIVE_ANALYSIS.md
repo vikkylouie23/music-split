@@ -192,16 +192,16 @@
 
 ### P1 — 一个迭代周期内的产品差距
 
-5. 🔶 **移调 + 节拍器/点击音 + 数拍**（抄 StemDeck/Timbrel）。已落地一半：移调（±12 半音）已接入实时 SoundTouch 路径和离线渲染路径；节拍器/点击音/数拍待做（涉及拍格与 transport 集成）。
+5. ✅ **移调 + 节拍器/点击音 + 数拍**（抄 StemDeck/Timbrel）。已落地：移调（±12 半音）双路径；节拍器跟随编辑器时间线（BPM 取自最近运行）+ 一小节数拍。剩下的是 StemDeck 级的拍格手动修正与自定义拍组。
 6. ✅ **练习包导出**（抄 Bunri）：已落地 `practice-package` 命令，产出 solo + backing + 原曲（+ lead/rhythm）+ 单文件 HTML 播放器（轨道切换、A-B 循环、保调慢速）。
 7. ✅ **L/R 双吉他拆分**（抄 Bunri）：已落地 `lr-split` 命令，检测双定位吉他 stem 并导出 L-only/R-only。
-8. 🔶 **曲库增强**：Python 侧已落地 `workspace-state save/load`（音量/独奏/循环/速度等按 history 条目持久化）；JUCE 端读写接线待做。
+8. ✅ **曲库增强**：`workspace-state save/load` 已落地且接入 JUCE 端（载入时恢复独奏/静音/循环/速度/移调，停止/切歌/退出时防抖保存）。
 
 ### P2 — 战略级，想清楚再做
 
-9. **应用内 YouTube/链接导入**。StemDeck 的增长几乎全靠它，但它是法律灰色地带（yt-dlp 是“移动靶”），适合作为可选项而非默认项。
-10. **i18n（中/英起步）**。StemDeck 11 语言含简中、Stemcraft 中英繁——我们的用户画像大概率有大量中文用户。
-11. **VST/AU 插件形态**。StemDeck 把 VST 列为“探索中”，而我们本来就是 JUCE——把“练习播放器”做成 AU/VST3，从“独立 app”变成“进 Logic 的环节”，这是竞品短期抄不走的路。
+9. 🔶 **应用内 YouTube/链接导入**。Python 侧 `import-url` 已落地（yt-dlp 单曲、仅音频、显式合法提示）；应用内搜索框与导入队列待接 UI。
+10. 🔶 **i18n（中/英起步）**。已建 `Strings` 表 + 系统中文区域自动切换（首批高可见字符串已迁移）；其余面板文案待迁入。
+11. 🔶 **VST/AU 插件形态**。CMake 已切换为 Standalone + VST3 + AU 且构建通过；待补签名/公证与宿主内冒烟。
 12. **运营模板**：公开 ROADMAP + “诚实对比”表 + Release Note 点名感谢。零成本，直接抄 StemDeck。
 
 ## 9. 我们的护城河与主要风险

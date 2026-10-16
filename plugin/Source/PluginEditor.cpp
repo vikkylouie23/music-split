@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "MacWindowStyling.h"
+#include "Strings.h"
 #include "Theme.h"
 
 #include <cmath>
@@ -748,9 +749,9 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     outputPathLabel.setText ("No export folder selected", juce::dontSendNotification);
     waveformMetaLabel.setText ("Original track preview", juce::dontSendNotification);
     waveformHintLabel.setText ("Drop audio here, click or drag to seek, and use arrow keys plus [ ] for loop control.", juce::dontSendNotification);
-    stemsTitleLabel.setText ("Stems multi-track view", juce::dontSendNotification);
+    stemsTitleLabel.setText (Strings::get ("stems.title", "Stems multi-track view"), juce::dontSendNotification);
     stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
-    statusLabel.setText ("Ready for offline separation", juce::dontSendNotification);
+    statusLabel.setText (Strings::get ("status.ready", "Ready for offline separation"), juce::dontSendNotification);
     stepsLabel.setText ("Steps will appear here during processing.", juce::dontSendNotification);
     manifestLabel.setText ("Manifest will be written after a successful run.", juce::dontSendNotification);
     monitorLabel.setText ("Stereo pass-through stays active while exporting.", juce::dontSendNotification);
@@ -763,11 +764,11 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     historyDetailLabel.setText ("History details will appear here.", juce::dontSendNotification);
     resultDetailLabel.setText ("Live summary appears here while a task is running.", juce::dontSendNotification);
     errorDetailLabel.setText ("No errors.", juce::dontSendNotification);
-    transportStatusLabel.setText ("Transport idle", juce::dontSendNotification);
+    transportStatusLabel.setText (Strings::get ("transport.idle", "Transport idle"), juce::dontSendNotification);
     transportTimeLabel.setText ("00:00 / 00:00", juce::dontSendNotification);
-    playbackSpeedLabel.setText ("Playback Speed", juce::dontSendNotification);
-    transposeLabel.setText ("Key Shift", juce::dontSendNotification);
-    masterVolumeLabel.setText ("MASTER VOL", juce::dontSendNotification);
+    playbackSpeedLabel.setText (Strings::get ("transport.speed", "Playback Speed"), juce::dontSendNotification);
+    transposeLabel.setText (Strings::get ("transport.key_shift", "Key Shift"), juce::dontSendNotification);
+    masterVolumeLabel.setText (Strings::get ("transport.master_vol", "MASTER VOL"), juce::dontSendNotification);
     emptyTrackStateLabel.setText ("No songs processed yet. Click + to start.", juce::dontSendNotification);
 
     addAndMakeVisible (leftPanelTitleLabel);
@@ -805,6 +806,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (originalWaveformView);
 
     styleButton (addSongButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
+    addSongButton.setButtonText (Strings::get ("button.add_song", "+ Add Song To Split"));
     addAndMakeVisible (addSongButton);
 
     searchHeader.onSearchTextChanged = [this] (const juce::String& text)
@@ -847,11 +849,13 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         {
             if (laneIndex < (int) stemTrackStates.size())
                 applyGroupedStemSoloState (laneIndex, soloed);
+            workspaceDirty = true;
         };
         lane->onMuteChanged = [this, laneIndex] (bool muted)
         {
             if (laneIndex < (int) stemTrackStates.size())
                 applyGroupedStemMuteState (laneIndex, muted);
+            workspaceDirty = true;
         };
         lane->onDragRequested = [this, laneIndex]
         {
@@ -861,6 +865,9 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
 
     for (auto* button : { &separationTabButton, &historyTabButton, &settingsTabButton })
         addAndMakeVisible (*button);
+    separationTabButton.setButtonText (Strings::get ("tab.separation", "Separation"));
+    historyTabButton.setButtonText (Strings::get ("tab.history", "History"));
+    settingsTabButton.setButtonText (Strings::get ("tab.settings", "Settings"));
 
     styleButton (chooseInputButton, Theme::panelAlt(), Theme::text());
     styleButton (chooseOutputButton, Theme::panelAlt(), Theme::text());
@@ -927,6 +934,14 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
 
     bypassToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
     addAndMakeVisible (bypassToggle);
+    metronomeToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
+    metronomeToggle.setTooltip ("Click track at the detected song BPM (available after a run).");
+    metronomeToggle.setButtonText (Strings::get ("transport.metronome", "Click"));
+    addAndMakeVisible (metronomeToggle);
+    countInToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
+    countInToggle.setTooltip ("Count in one bar before playback starts.");
+    countInToggle.setButtonText (Strings::get ("transport.count_in", "Count-in"));
+    addAndMakeVisible (countInToggle);
     keepIntermediateToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
     writeManifestToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
     exportDebugToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
@@ -978,6 +993,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         if (value == selectedTransposeSemiTones)
             return;
         selectedTransposeSemiTones = value;
+        workspaceDirty = true;
         requestPitchPreservedPreviewRate (selectedPlaybackRate);
     };
 
@@ -994,6 +1010,15 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     keepIntermediateToggle.onClick = [this] { audioProcessor.setKeepIntermediate (keepIntermediateToggle.getToggleState()); };
     writeManifestToggle.onClick = [this] { audioProcessor.setWriteManifest (writeManifestToggle.getToggleState()); };
     exportDebugToggle.onClick = [this] { audioProcessor.setExportMidSideDebug (exportDebugToggle.getToggleState()); };
+    metronomeToggle.onClick = [this]
+    {
+        metronomeEnabled = metronomeToggle.getToggleState();
+        if (! metronomeEnabled)
+            metronomeSource.stop();
+        syncMetronomeToPlaybackState();
+        refreshMetronomeControls();
+    };
+    countInToggle.onClick = [this] { countInEnabled = countInToggle.getToggleState(); };
 
     chooseInputButton.onClick = [this] { launchInputChooser(); };
     chooseOutputButton.onClick = [this] { launchOutputChooser(); };
@@ -1013,28 +1038,16 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
                 masterTimelineAnchorSeconds = currentPosition;
                 masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
                 previewPlaybackActive = false;
+                metronomeSource.stop();
             }
             else
             {
-                const auto lengthSeconds = getCurrentPreviewLengthSeconds();
-                const auto startPosition = loopEnabled && loopEndSeconds > loopStartSeconds
-                                             ? loopStartSeconds
-                                             : shouldRestartPreviewFromBeginning (masterTimelineSeconds, lengthSeconds)
-                                                 ? 0.0
-                                             : masterTimelineSeconds;
-                setAllPreviewPositions (startPosition);
-
-                realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
-                attachPreviewAudioCallbackIfNeeded();
-                if (shouldMonitorStems())
-                    startStemMonitoring();
+                if (countInPending)
+                    finishCountInAndPlay();
+                else if (countInEnabled && metronomeEnabled && activeMetronomeBpm > 0.0)
+                    beginCountIn();
                 else
-                    previewTransport.start();
-
-                previewPlaybackActive = true;
-                masterTimelineSeconds = startPosition;
-                masterTimelineAnchorSeconds = startPosition;
-                masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
+                    startPreviewPlayback();
             }
         }
         refreshTransportButtons();
@@ -1048,11 +1061,14 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         detachPreviewAudioCallbackIfNeeded();
         setAllPreviewPositions (currentPosition);
         previewPlaybackActive = false;
+        countInPending = false;
+        metronomeSource.stop();
         masterTimelineSeconds = currentPosition;
         masterTimelineAnchorSeconds = currentPosition;
         masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
         refreshTransportButtons();
         refreshPreviewState();
+        saveWorkspaceStateNow();
     };
     previewLoopButton.onClick = [this]
     {
@@ -1175,6 +1191,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         loopEndSeconds = endSeconds;
         if (loopEndSeconds <= loopStartSeconds)
             loopEnabled = false;
+        workspaceDirty = true;
         refreshTransportButtons();
         refreshPreviewState();
     };
@@ -1211,11 +1228,15 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     refreshTransportButtons();
     refreshSpeedButtons();
     refreshTransposeBox();
+    refreshMetronomeControls();
     refreshUi();
     lastPreviewBypassed = isStandalonePreviewBypassed();
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     realtimeStretchSource.setRate (selectedPlaybackRate);
-    previewPlayer.setSource (&realtimeStretchSource);
+    clickMixer.addInputSource (&realtimeStretchSource, false);
+    clickMixer.addInputSource (&metronomeSource, false);
+    metronomeSource.setPositionProvider ([this] { return getSynchronizedTimelinePositionSeconds(); });
+    previewPlayer.setSource (&clickMixer);
     outputGainSlider.onValueChange();
     configureStandaloneWindow();
     startTimerHz (60);
@@ -1223,6 +1244,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
 
 GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
 {
+    saveWorkspaceStateNow();
     audioProcessor.getBackendBridge().removeListener (this);
     previewPlayer.setSource (nullptr);
     clearStandalonePreviewFile();
@@ -1458,6 +1480,10 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     previewLoopButton.setBounds (transportRow.removeFromLeft (54));
     transportRow.removeFromLeft (8);
     previewReturnButton.setBounds (transportRow.removeFromLeft (54));
+    transportRow.removeFromLeft (12);
+    metronomeToggle.setBounds (transportRow.removeFromLeft (74));
+    transportRow.removeFromLeft (8);
+    countInToggle.setBounds (transportRow.removeFromLeft (94));
 
     transportPanel.removeFromTop (8);
     auto transportMeta = transportPanel.removeFromTop (18);
@@ -1580,6 +1606,10 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
         configureStandaloneWindow();
 
     const auto now = juce::Time::getMillisecondCounter();
+    if (countInPending && countInEndAtMs != 0 && now >= countInEndAtMs)
+        finishCountInAndPlay();
+    if (workspaceDirty && (now - lastWorkspaceSaveAtMs) >= 1500u)
+        saveWorkspaceStateNow();
     if (delayedTrackRefreshAtMs != 0 && now >= delayedTrackRefreshAtMs)
     {
         delayedTrackRefreshAtMs = 0;
@@ -1851,6 +1881,13 @@ void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
 
 void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata& track)
 {
+    saveWorkspaceStateNow();
+    activeTrackMetadata = track;
+    activeMetronomeBpm = track.bpm.getDoubleValue();
+    if (activeMetronomeBpm <= 0.0)
+        metronomeSource.stop();
+    refreshMetronomeControls();
+
     const juce::File inputFile (track.filePath);
     if (! inputFile.existsAsFile())
     {
@@ -1883,6 +1920,7 @@ void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata&
         if (manifestFile.existsAsFile())
         {
             loadStemLanesFromManifest (manifestFile);
+            applyWorkspaceStateForActiveTrack();
             refreshPreviewState();
             return;
         }
@@ -1905,6 +1943,7 @@ void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata&
 
 void GuitarStemSplitAudioProcessorEditor::clearTrackPreview()
 {
+    saveWorkspaceStateNow();
     selectedTrackId.clear();
     previewTransport.stop();
     stopStemMonitoring();
@@ -1915,6 +1954,10 @@ void GuitarStemSplitAudioProcessorEditor::clearTrackPreview()
     audioProcessor.setSelectedInputFile (juce::File());
     audioProcessor.setSelectedOutputDirectory (juce::File());
     clearStandalonePreviewFile();
+    activeTrackMetadata.reset();
+    activeMetronomeBpm = 0.0;
+    metronomeSource.stop();
+    refreshMetronomeControls();
     stemTrackStates.clear();
     selectedStemLaneIndices.clear();
     stemSelectionAnchorIndex = -1;
@@ -2262,6 +2305,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshVisibleSections()
 
 void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
 {
+    syncMetronomeToPlaybackState();
+
     const auto input = audioProcessor.getSelectedInputFile();
     if (input != lastPreviewFile && previewReaderSource == nullptr)
     {
@@ -2424,6 +2469,253 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransposeBox()
     transposeBox.setEnabled (! previewStretchBusy);
     transposeLabel.setColour (juce::Label::textColourId,
                               previewStretchBusy ? Theme::textMuted().withAlpha (0.5f) : Theme::textMuted());
+}
+
+void GuitarStemSplitAudioProcessorEditor::refreshMetronomeControls()
+{
+    const auto bpmAvailable = activeMetronomeBpm > 0.0;
+    metronomeToggle.setEnabled (bpmAvailable);
+    countInToggle.setEnabled (bpmAvailable);
+    metronomeToggle.setToggleState (metronomeEnabled, juce::dontSendNotification);
+    countInToggle.setToggleState (countInEnabled, juce::dontSendNotification);
+    metronomeToggle.setTooltip (
+        bpmAvailable
+            ? "Click track at " + juce::String (juce::roundToInt (activeMetronomeBpm)) + " BPM."
+            : "Click track needs the song BPM from a completed run.");
+}
+
+void GuitarStemSplitAudioProcessorEditor::startPreviewPlayback()
+{
+    const auto lengthSeconds = getCurrentPreviewLengthSeconds();
+    const auto startPosition = loopEnabled && loopEndSeconds > loopStartSeconds
+                                 ? loopStartSeconds
+                                 : shouldRestartPreviewFromBeginning (masterTimelineSeconds, lengthSeconds)
+                                     ? 0.0
+                                     : masterTimelineSeconds;
+    setAllPreviewPositions (startPosition);
+
+    realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
+    attachPreviewAudioCallbackIfNeeded();
+    if (shouldMonitorStems())
+        startStemMonitoring();
+    else
+        previewTransport.start();
+
+    previewPlaybackActive = true;
+    masterTimelineSeconds = startPosition;
+    masterTimelineAnchorSeconds = startPosition;
+    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
+
+    if (metronomeEnabled && activeMetronomeBpm > 0.0)
+    {
+        metronomeSource.setTempo (activeMetronomeBpm);
+        metronomeSource.reset (startPosition);
+        metronomeSource.start();
+    }
+    else
+    {
+        metronomeSource.stop();
+    }
+
+    refreshTransportButtons();
+    refreshPreviewState();
+}
+
+void GuitarStemSplitAudioProcessorEditor::beginCountIn()
+{
+    countInPending = true;
+    metronomeSource.setTempo (activeMetronomeBpm);
+    metronomeSource.reset (0.0);
+    metronomeSource.start();
+    countInEndAtMs = juce::Time::getMillisecondCounterHiRes()
+                     + juce::roundToInt (4.0 * 60.0 / activeMetronomeBpm * 1000.0);
+    transportStatusLabel.setText ("Count-in...", juce::dontSendNotification);
+    refreshTransportButtons();
+    refreshPreviewState();
+}
+
+void GuitarStemSplitAudioProcessorEditor::finishCountInAndPlay()
+{
+    countInPending = false;
+    startPreviewPlayback();
+}
+
+void GuitarStemSplitAudioProcessorEditor::syncMetronomeToPlaybackState()
+{
+    if (countInPending)
+        return;
+
+    const auto shouldClick = previewPlaybackActive && metronomeEnabled && activeMetronomeBpm > 0.0;
+    if (shouldClick)
+    {
+        metronomeSource.setTempo (activeMetronomeBpm);
+        if (! metronomeSource.isPlaying())
+            metronomeSource.start();
+    }
+    else if (metronomeSource.isPlaying())
+    {
+        metronomeSource.stop();
+    }
+}
+
+juce::String GuitarStemSplitAudioProcessorEditor::runWorkspaceStateCommand (const juce::StringArray& args,
+                                                                            juce::String& stdOut,
+                                                                            juce::String& stdErr)
+{
+    const auto runtime = resolvePreviewStretchRuntime();
+
+    juce::StringArray cmd;
+    juce::StringArray pythonPathEntries;
+    pythonPathEntries.add (runtime.pythonRoot.getFullPathName());
+    if (runtime.sitePackages.isDirectory())
+        pythonPathEntries.add (runtime.sitePackages.getFullPathName());
+
+    cmd.add ("/usr/bin/env");
+    cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+    cmd.add (runtime.pythonExecutable.getFullPathName());
+    cmd.add ("-m");
+    cmd.add ("guitar_stem_split");
+    cmd.add ("workspace-state");
+    cmd.addArray (args);
+
+    juce::ChildProcess process;
+    if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        return "Unable to start workspace-state command.";
+
+    process.waitForProcessToFinish (5000);
+    const auto output = process.readAllProcessOutput();
+    const auto exitCode = process.getExitCode();
+
+    if (exitCode == 0)
+        stdOut = output;
+    else
+        stdErr = output.isNotEmpty() ? output : "workspace-state command failed.";
+
+    return {};
+}
+
+bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow()
+{
+    if (! activeTrackMetadata.has_value())
+        return false;
+
+    const auto& track = *activeTrackMetadata;
+    const auto entryKey = track.inputMd5.isNotEmpty() ? track.inputMd5 : track.id;
+    if (entryKey.isEmpty())
+        return false;
+
+    juce::DynamicObject::Ptr state = new juce::DynamicObject();
+    juce::Array<juce::var> soloed;
+    juce::Array<juce::var> muted;
+    for (const auto& stemState : stemTrackStates)
+    {
+        if (stemState.soloed)
+            soloed.add (juce::var (stemState.stemName.toLowerCase()));
+        if (stemState.muted)
+            muted.add (juce::var (stemState.stemName.toLowerCase()));
+    }
+    state->setProperty ("soloed", soloed);
+    state->setProperty ("muted", muted);
+    if (loopEnabled && loopEndSeconds > loopStartSeconds)
+    {
+        juce::Array<juce::var> loop;
+        loop.add (juce::var (loopStartSeconds));
+        loop.add (juce::var (loopEndSeconds));
+        state->setProperty ("loop", loop);
+    }
+    state->setProperty ("speed", juce::var (selectedPlaybackRate));
+    state->setProperty ("key", juce::var (selectedTransposeSemiTones));
+
+    const auto stateFile = getApplicationSupportStateDirectory().getChildFile ("workspace-state.json");
+    stateFile.getParentDirectory().createDirectory();
+    stateFile.replaceWithText (juce::JSON::toString (juce::var (state.get()), false));
+
+    juce::String stdOut, stdErr;
+    runWorkspaceStateCommand ({ "save", "--entry", entryKey, "--state-file", stateFile.getFullPathName() },
+                              stdOut, stdErr);
+    workspaceDirty = false;
+    lastWorkspaceSaveAtMs = juce::Time::getMillisecondCounter();
+    return stdErr.isEmpty();
+}
+
+void GuitarStemSplitAudioProcessorEditor::applyWorkspaceStateForActiveTrack()
+{
+    if (! activeTrackMetadata.has_value() || stemTrackStates.empty())
+        return;
+
+    const auto& track = *activeTrackMetadata;
+    const auto entryKey = track.inputMd5.isNotEmpty() ? track.inputMd5 : track.id;
+    if (entryKey.isEmpty())
+        return;
+
+    juce::String stdOut, stdErr;
+    runWorkspaceStateCommand ({ "load", "--entry", entryKey }, stdOut, stdErr);
+    if (stdOut.isEmpty())
+        return;
+
+    const auto parsed = juce::JSON::parse (stdOut);
+    auto* state = parsed.getDynamicObject();
+    if (state == nullptr || state->getProperties().isEmpty())
+        return;
+
+    const auto applyNames = [this] (const juce::var& namesVar, bool solo)
+    {
+        if (! namesVar.isArray())
+            return;
+        for (const auto& nameVar : *namesVar.getArray())
+        {
+            const auto name = nameVar.toString().toLowerCase();
+            for (size_t index = 0; index < stemTrackStates.size(); ++index)
+            {
+                if (stemTrackStates[index].stemName.toLowerCase() != name)
+                    continue;
+                if (solo)
+                    stemTrackStates[index].soloed = true;
+                else
+                    stemTrackStates[index].muted = true;
+                if (index < stemLanes.size())
+                {
+                    if (solo)
+                        stemLanes[(int) index]->setSoloState (true);
+                    else
+                        stemLanes[(int) index]->setMuteState (true);
+                }
+                break;
+            }
+        }
+    };
+
+    applyNames (state->getProperty ("soloed"), true);
+    applyNames (state->getProperty ("muted"), false);
+
+    const auto loop = state->getProperty ("loop");
+    if (loop.isArray() && loop.size() == 2)
+    {
+        loopStartSeconds = (double) loop[0];
+        loopEndSeconds = (double) loop[1];
+        loopEnabled = loopEndSeconds > loopStartSeconds;
+    }
+
+    const auto speed = state->getProperty ("speed");
+    if (speed.isDouble() && (double) speed >= 0.35 && (double) speed <= 1.0)
+    {
+        selectedPlaybackRate = (double) speed;
+        requestedPlaybackRate = (double) speed;
+        realtimeStretchSource.setRate (selectedPlaybackRate);
+    }
+
+    const auto keyShift = state->getProperty ("key");
+    if ((keyShift.isInt() || keyShift.isDouble()) && (int) keyShift >= -12 && (int) keyShift <= 12)
+    {
+        selectedTransposeSemiTones = (int) keyShift;
+        transposeBox.setSelectedId (selectedTransposeSemiTones + 13, juce::dontSendNotification);
+        realtimeStretchSource.setPitchSemiTones (selectedTransposeSemiTones);
+    }
+
+    refreshStemSelectionVisuals();
+    refreshSpeedButtons();
+    refreshTransposeBox();
+    refreshTransportButtons();
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
@@ -2818,6 +3110,7 @@ juce::AudioSource* GuitarStemSplitAudioProcessorEditor::getDesiredPreviewAudioSo
 void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (double rate)
 {
     const auto clampedRate = juce::jlimit (0.35, 1.0, rate);
+    workspaceDirty = true;
     const auto semiTones = selectedTransposeSemiTones;
     const auto currentPosition = getSynchronizedTimelinePositionSeconds();
 

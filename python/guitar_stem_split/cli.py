@@ -160,6 +160,14 @@ def build_parser() -> argparse.ArgumentParser:
     workspace.add_argument("--entry", required=True, help="History entry id or input MD5.")
     workspace.add_argument("--state-file", type=Path, help="JSON file with the state to save (save only).")
 
+    import_url = subparsers.add_parser(
+        "import-url",
+        help="Download one track's audio from a URL (only for content you have the rights to process).",
+    )
+    import_url.add_argument("--url", required=True)
+    import_url.add_argument("--output", required=True, type=Path)
+    import_url.add_argument("--format", default="mp3", choices=["mp3", "wav", "flac"])
+
     return parser
 
 
@@ -377,6 +385,13 @@ def main(argv: list[str] | None = None) -> int:
 
         state = load_workspace_state(args.entry)
         print(json.dumps(state or {}, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "import-url":
+        from .import_url import download_audio_from_url
+
+        downloaded = download_audio_from_url(args.url, args.output.resolve(), audio_format=args.format)
+        print(json.dumps({"file": downloaded.as_posix()}, indent=2))
         return 0
 
     parser.print_help()

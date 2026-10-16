@@ -224,6 +224,29 @@ guitar-stem-split workspace-state save --entry <history-id-or-md5> --state-file 
 guitar-stem-split workspace-state load --entry <history-id-or-md5>
 ```
 
+The standalone app now saves and restores this state automatically (solo/mute, loop,
+speed and key shift) when you load a song, stop playback, switch songs, or quit.
+
+### Metronome and count-in
+
+The transport now has a click track at the detected song BPM (available after a run)
+and a one-bar count-in before playback.
+
+### Import from a URL
+
+```bash
+guitar-stem-split import-url --url "https://..." --output /absolute/path/folder
+```
+
+Only import content you have the rights to process. Downloads are single-track, audio-only.
+
+### Plugin formats and language
+
+- CMake now builds **Standalone + VST3 + AU** targets (signing/notarization not yet configured).
+- The UI follows the system language for its first set of high-visibility strings
+  (Chinese when the system is Chinese; force with `GSS_LANG=zh`).
+- See `ROADMAP.md` for what shipped and what is next.
+
 ## Tests
 
 Run the lightweight Python regression suite with the bundled runtime:

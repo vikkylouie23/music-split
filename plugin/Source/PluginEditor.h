@@ -9,6 +9,7 @@
 
 #include "PluginProcessor.h"
 #include "Icons.h"
+#include "MetronomeAudioSource.h"
 #include "RealtimeTimeStretchAudioSource.h"
 #include "SplitConfigurationDialog.h"
 #include "StemLaneView.h"
@@ -182,6 +183,16 @@ private:
     void refreshTransportButtons();
     void refreshSpeedButtons();
     void refreshTransposeBox();
+    void refreshMetronomeControls();
+    void startPreviewPlayback();
+    void beginCountIn();
+    void finishCountInAndPlay();
+    void syncMetronomeToPlaybackState();
+    void applyWorkspaceStateForActiveTrack();
+    bool saveWorkspaceStateNow();
+    juce::String runWorkspaceStateCommand (const juce::StringArray& args,
+                                           juce::String& stdOut,
+                                           juce::String& stdErr);
     void refreshStemLanes();
     void updateStemLanePlayheads();
     void refreshStemSelectionVisuals();
@@ -296,6 +307,8 @@ private:
     juce::ComboBox historyBox;
 
     juce::ToggleButton bypassToggle { "Audio pass-through bypass" };
+    juce::ToggleButton metronomeToggle { "Click" };
+    juce::ToggleButton countInToggle { "Count-in" };
     juce::ToggleButton keepIntermediateToggle { "Keep intermediate files" };
     juce::ToggleButton writeManifestToggle { "Write manifest.json" };
     juce::ToggleButton exportDebugToggle { "Export debug mid/side files" };
@@ -319,11 +332,14 @@ private:
     juce::TimeSliceThread previewReadThread { "GSS Editor Preview Disk Reader" };
     juce::MixerAudioSource stemsMixer;
     RealtimeTimeStretchAudioSource realtimeStretchSource;
+    MetronomeAudioSource metronomeSource;
+    juce::MixerAudioSource clickMixer;
     juce::AudioSourcePlayer previewPlayer;
     TrackDatabase trackDatabase;
     std::vector<TrackMetadata> fullTrackItems;
     std::vector<TrackMetadata> displayTrackItems;
     std::optional<TrackMetadata> pendingTrack;
+    std::optional<TrackMetadata> activeTrackMetadata;
 
     double progressValue = 0.0;
     BackendBridge::Status cachedStatus;
@@ -354,6 +370,13 @@ private:
     bool stemsMonitoringActive = false;
     bool previewPlaybackActive = false;
     bool lastPreviewBypassed = false;
+    bool metronomeEnabled = false;
+    bool countInEnabled = false;
+    double activeMetronomeBpm = 0.0;
+    juce::uint32 countInEndAtMs = 0;
+    bool countInPending = false;
+    bool workspaceDirty = false;
+    juce::uint32 lastWorkspaceSaveAtMs = 0;
     double selectedPlaybackRate = 1.0;
     double requestedPlaybackRate = 1.0;
     int selectedTransposeSemiTones = 0;

@@ -1,5 +1,11 @@
 # Changelog
 
+## competitive-p1b-p2start-2026-10-16
+
+- Finished P1: metronome click track (BPM from the latest run) with one-bar count-in in the standalone transport.
+- Finished P1: workspace state wired into the app — restores solo/mute/loop/speed/key on song load, saves on stop/song switch/quit (debounced).
+- Started P2: plugin formats now build Standalone + VST3 + AU; added `import-url` (yt-dlp, single-track audio); added `Strings` i18n table with automatic Chinese locale detection (`GSS_LANG=zh` to force); added public `ROADMAP.md`.
+
 ## competitive-p1-2026-10-16
 
 - Added practice package export (`practice-package` command): solo + backing + original (+ lead/rhythm) with a single-file offline HTML player (track switching, A-B loop, pitch-preserved slow-down).

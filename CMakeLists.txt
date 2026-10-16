@@ -72,7 +72,7 @@ juce_add_plugin(GuitarStemSplit
   PRODUCT_NAME "${GSS_PLUGIN_NAME}"
   PLUGIN_MANUFACTURER_CODE Open
   PLUGIN_CODE Gss1
-  FORMATS Standalone
+  FORMATS Standalone VST3 AU
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
   NEEDS_MIDI_OUTPUT FALSE
@@ -91,6 +91,8 @@ target_sources(GuitarStemSplit
     plugin/Source/PluginEditor.h
     plugin/Source/MacWindowStyling.h
     plugin/Source/MacWindowStyling.mm
+    plugin/Source/MetronomeAudioSource.cpp
+    plugin/Source/MetronomeAudioSource.h
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginProcessor.h
     plugin/Source/RealtimeTimeStretchAudioSource.cpp
@@ -101,6 +103,8 @@ target_sources(GuitarStemSplit
     plugin/Source/Theme.h
     plugin/Source/StemLaneView.cpp
     plugin/Source/StemLaneView.h
+    plugin/Source/Strings.cpp
+    plugin/Source/Strings.h
     plugin/Source/TrackDatabase.cpp
     plugin/Source/TrackDatabase.h
     plugin/Source/WaveformOverview.cpp
@@ -173,6 +177,8 @@ add_executable(gss_preview_smoke
   plugin/Source/PluginEditor.h
   plugin/Source/MacWindowStyling.h
   plugin/Source/MacWindowStyling.mm
+  plugin/Source/MetronomeAudioSource.cpp
+  plugin/Source/MetronomeAudioSource.h
   plugin/Source/PluginProcessor.cpp
   plugin/Source/PluginProcessor.h
   plugin/Source/RealtimeTimeStretchAudioSource.cpp
@@ -185,6 +191,8 @@ add_executable(gss_preview_smoke
   plugin/Source/Theme.h
   plugin/Source/StemLaneView.cpp
   plugin/Source/StemLaneView.h
+  plugin/Source/Strings.cpp
+  plugin/Source/Strings.h
   plugin/Source/TrackDatabase.cpp
   plugin/Source/TrackDatabase.h
   plugin/Source/WaveformOverview.cpp
@@ -234,6 +242,22 @@ target_link_libraries(gss_realtime_stretch_smoke
     juce::juce_recommended_warning_flags
 )
 
+add_executable(gss_metronome_smoke
+  tools/gss_metronome_smoke.cpp
+  plugin/Source/MetronomeAudioSource.cpp
+  plugin/Source/MetronomeAudioSource.h
+)
+
+target_link_libraries(gss_metronome_smoke
+  PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_gui_extra
+    juce::juce_dsp
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)
+
 add_executable(gss_editor_preview_diagnose
   tools/gss_editor_preview_diagnose.cpp
   plugin/Source/Icons.cpp
@@ -242,6 +266,8 @@ add_executable(gss_editor_preview_diagnose
   plugin/Source/PluginEditor.h
   plugin/Source/MacWindowStyling.h
   plugin/Source/MacWindowStyling.mm
+  plugin/Source/MetronomeAudioSource.cpp
+  plugin/Source/MetronomeAudioSource.h
   plugin/Source/PluginProcessor.cpp
   plugin/Source/PluginProcessor.h
   plugin/Source/RealtimeTimeStretchAudioSource.cpp
@@ -254,6 +280,8 @@ add_executable(gss_editor_preview_diagnose
   plugin/Source/Theme.h
   plugin/Source/StemLaneView.cpp
   plugin/Source/StemLaneView.h
+  plugin/Source/Strings.cpp
+  plugin/Source/Strings.h
   plugin/Source/TrackDatabase.cpp
   plugin/Source/TrackDatabase.h
   plugin/Source/WaveformOverview.cpp
@@ -294,6 +322,8 @@ add_executable(gss_ui_snapshot
   plugin/Source/PluginEditor.h
   plugin/Source/MacWindowStyling.h
   plugin/Source/MacWindowStyling.mm
+  plugin/Source/MetronomeAudioSource.cpp
+  plugin/Source/MetronomeAudioSource.h
   plugin/Source/PluginProcessor.cpp
   plugin/Source/PluginProcessor.h
   plugin/Source/RealtimeTimeStretchAudioSource.cpp
@@ -306,6 +336,8 @@ add_executable(gss_ui_snapshot
   plugin/Source/Theme.h
   plugin/Source/StemLaneView.cpp
   plugin/Source/StemLaneView.h
+  plugin/Source/Strings.cpp
+  plugin/Source/Strings.h
   plugin/Source/TrackDatabase.cpp
   plugin/Source/TrackDatabase.h
   plugin/Source/WaveformOverview.cpp
