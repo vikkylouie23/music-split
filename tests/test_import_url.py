@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from guitar_stem_split.import_url import download_audio_from_url, resolve_short_url
+from guitar_stem_split.import_url import download_audio_from_url, expand_url, resolve_short_url
 
 
 class ResolveShortUrlTests(unittest.TestCase):
@@ -25,6 +25,66 @@ class ResolveShortUrlTests(unittest.TestCase):
         with patch ("requests.get", side_effect=RuntimeError("network down")):
             resolved = resolve_short_url("https://b23.tv/abcdefg")
         self.assertEqual(resolved, "https://b23.tv/abcdefg")
+
+
+class ExpandUrlTests(unittest.TestCase):
+    def _fake_module(self, info: dict) -> tuple[types.ModuleType, dict]:
+        captured: dict = {}
+        module = types.ModuleType("yt_dlp")
+
+        class FakeYoutubeDL:
+            def __init__(self, options: dict) -> None:
+                captured["options"] = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+            def extract_info(self, url: str, download: bool = False) -> dict:
+                captured["url"] = url
+                return info
+
+        module.YoutubeDL = FakeYoutubeDL
+        return module, captured
+
+    def test_playlist_entries_are_expanded(self) -> None:
+        module, captured = self._fake_module (
+            {
+                "_type": "playlist",
+                "entries": [
+                    {"id": "a", "title": "One", "url": "https://www.youtube.com/watch?v=a", "uploader": "X"},
+                    {"id": "b", "url": "https://www.youtube.com/watch?v=b"},
+                    {"broken": True},
+                ],
+            }
+        )
+
+        with patch.dict (sys.modules, {"yt_dlp": module}):
+            payload = expand_url ("https://www.youtube.com/playlist?list=abc", limit=10)
+
+        self.assertTrue (payload["is_playlist"])
+        self.assertEqual (captured["options"]["playlistend"], 10)
+        self.assertEqual ([e["url"] for e in payload["entries"]], [
+            "https://www.youtube.com/watch?v=a",
+            "https://www.youtube.com/watch?v=b",
+        ])
+
+    def test_single_video_is_not_a_playlist(self) -> None:
+        module, _ = self._fake_module (
+            {"id": "solo", "title": "Solo", "webpage_url": "https://www.youtube.com/watch?v=solo"}
+        )
+        with patch.dict (sys.modules, {"yt_dlp": module}):
+            payload = expand_url ("https://www.youtube.com/watch?v=solo")
+        self.assertFalse (payload["is_playlist"])
+        self.assertEqual (payload["entries"][0]["url"], "https://www.youtube.com/watch?v=solo")
+
+    def test_cookies_are_passed_when_provided(self) -> None:
+        module, captured = self._fake_module ({"id": "x", "webpage_url": "https://example.com/x"})
+        with patch.dict (sys.modules, {"yt_dlp": module}):
+            expand_url ("https://example.com/x", cookies_from_browser="chrome:Profile 1")
+        self.assertEqual (captured["options"]["cookiesfrombrowser"], ("chrome", "Profile 1"))
 
 
 class ImportUrlTests(unittest.TestCase):

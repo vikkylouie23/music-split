@@ -186,6 +186,14 @@ def build_parser() -> argparse.ArgumentParser:
     search_urls.add_argument("--source", default="youtube", choices=["youtube", "bilibili"])
     search_urls.add_argument("--limit", type=int, default=8)
 
+    expand_url = subparsers.add_parser(
+        "expand-url",
+        help="List the entries behind a playlist / album / bilibili multi-P link (metadata only).",
+    )
+    expand_url.add_argument("--url", required=True)
+    expand_url.add_argument("--limit", type=int, default=50)
+    expand_url.add_argument("--cookies-from-browser")
+
     return parser
 
 
@@ -431,6 +439,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Search failed: {exc}", file=sys.stderr)
             return 2
         print(json.dumps(results, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "expand-url":
+        from .import_url import expand_url
+
+        try:
+            payload = expand_url(
+                args.url,
+                limit=args.limit,
+                cookies_from_browser=args.cookies_from_browser,
+            )
+        except (RuntimeError, ValueError) as exc:
+            print(f"Expand failed: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
     parser.print_help()

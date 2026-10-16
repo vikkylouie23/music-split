@@ -1,5 +1,17 @@
 # Changelog
 
+## competitive-p2-beatgrid-lite-2026-10-16
+
+- Manual tempo/offset: the transport now has BPM and Offset (ms) fields; typed values override the detected BPM and shift the click grid, so a drifting detected tempo can be corrected by hand.
+- The metronome honors the beat offset in playback and count-in (verified by smoke: 120 BPM + 250 ms offset puts the first click at 0.244 s).
+- BPM/offset persist per song through the existing workspace state (saved with solo/mute/loop/speed/key).
+
+## competitive-p2-playlists-i18n-dynamic-2026-10-16
+
+- Playlist / collection expansion: the import queue now inspects every pasted or searched URL with `expand-url` first; playlists, albums and bilibili multi-P videos are expanded into individual queue items (bounded at 200 items / 40 expansions per run).
+- Dynamic i18n: backend status messages (stage progress, chunk/export telemetry, running summary, done line) are translated at display time while the Python status protocol stays English, so the app's prefix parsing is unaffected; import summaries and step lists are translated too.
+- README gains an honest comparison table (vs StemDeck/StemRoller and Moises/LALAL.AI).
+
 ## competitive-p2-search-2026-10-16
 
 - In-app search: the import dialog now searches YouTube and Bilibili (`ytsearch` / `bilisearch`), lists results with title, uploader and duration, and imports any number of selected rows plus pasted links.

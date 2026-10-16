@@ -187,6 +187,8 @@ private:
     void refreshSpeedButtons();
     void refreshTransposeBox();
     void refreshMetronomeControls();
+    void applyTempoEditors();
+    void refreshTempoEditors();
     void localiseStaticUi();
     void showUrlImportDialog();
     void startUrlImport (const juce::StringArray& urls,
@@ -205,6 +207,7 @@ private:
     juce::String runWorkspaceStateCommand (const juce::StringArray& args,
                                            juce::String& stdOut,
                                            juce::String& stdErr);
+    juce::String translateBackendMessage (const juce::String& message) const;
     void refreshStemLanes();
     void updateStemLanePlayheads();
     void refreshStemSelectionVisuals();
@@ -280,6 +283,8 @@ private:
     juce::Label transportTimeLabel;
     juce::Label playbackSpeedLabel;
     juce::Label transposeLabel;
+    juce::Label bpmLabel;
+    juce::Label beatOffsetLabel;
     juce::Label masterVolumeLabel;
     juce::Label emptyTrackStateLabel;
 
@@ -316,6 +321,8 @@ private:
     juce::ComboBox outputFormatBox;
     juce::ComboBox mp3BitrateBox;
     juce::ComboBox transposeBox;
+    juce::TextEditor bpmEditor;
+    juce::TextEditor beatOffsetEditor;
     juce::ComboBox processModeBox;
     juce::ComboBox historyBox;
 
@@ -386,6 +393,7 @@ private:
     bool metronomeEnabled = false;
     bool countInEnabled = false;
     double activeMetronomeBpm = 0.0;
+    double activeBeatOffsetSeconds = 0.0;
     juce::uint32 countInEndAtMs = 0;
     bool countInPending = false;
     bool workspaceDirty = false;

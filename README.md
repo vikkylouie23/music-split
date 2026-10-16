@@ -46,6 +46,21 @@ This repository is runnable end to end, but the final `Lead Guitar` / `Rhythm Gu
 
 The app is operational today, but production-grade guitar-detail quality depends on the assets you package with it.
 
+## How This Compares
+
+An honest comparison, in the spirit of StemDeck's own table — where this project stands versus the alternatives you might be weighing:
+
+| | Guitar Stem Split | StemDeck / StemRoller | Moises / LALAL.AI |
+|---|---|---|---|
+| Price | Free, local build | Free / open source | Freemium subscription |
+| Where it runs | On your Mac, offline | On your machine (web UI) | Cloud upload |
+| Guitar depth | 6 stems + **Lead/Rhythm** second stage | 6 stems, single guitar lane | Varies by product |
+| Practice tools | Slow preview, loop, transpose, click + count-in, offline practice package | Slow, loop, transpose, click, lyrics | Varies by product |
+| Native app | JUCE standalone + VST3/AU targets | Tauri/Electron web UI | Mobile/desktop apps |
+| Import | Local files + YouTube/Bilibili search & queue | YouTube/SoundCloud | Cloud catalogs |
+
+Where the alternatives win: StemDeck is more polished and bundles lyrics, sections and 11 languages; commercial services separate faster on any hardware and need no setup. This project bets on guitar-specific separation quality and a native macOS practice workflow.
+
 ## Standalone Workflow
 
 The standalone app is the primary development target on this branch.

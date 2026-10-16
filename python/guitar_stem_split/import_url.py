@@ -40,6 +40,75 @@ def resolve_short_url(url: str, *, timeout_seconds: float = 10.0) -> str:
         return url
 
 
+def expand_url(
+    url: str,
+    *,
+    limit: int = 50,
+    cookies_from_browser: str | None = None,
+) -> dict[str, object]:
+    """List the playable entries behind a URL (playlist, album, bilibili multi-P, ...).
+
+    Returns {"is_playlist": bool, "entries": [{"id", "title", "url", "uploader"}]}.
+    Metadata only; nothing is downloaded.
+    """
+    try:
+        import yt_dlp
+    except ImportError as exc:
+        raise RuntimeError("yt-dlp is not installed. Install it with: python -m pip install yt-dlp") from exc
+
+    resolved_url = resolve_short_url(url)
+    bounded_limit = max(1, min(int(limit), 200))
+    options: dict[str, object] = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": True,
+        "playlistend": bounded_limit,
+        "http_headers": default_http_headers(resolved_url),
+    }
+    if cookies_from_browser:
+        options["cookiesfrombrowser"] = tuple(cookies_from_browser.split(":"))
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(resolved_url, download=False)
+
+    if not isinstance(info, dict):
+        raise RuntimeError(f"Unable to inspect {url}.")
+
+    raw_entries = info.get("entries")
+    is_playlist = isinstance(raw_entries, (list, tuple)) or str(info.get("_type") or "") == "playlist"
+
+    entries: list[dict[str, str]] = []
+    if is_playlist and raw_entries:
+        for entry in raw_entries:
+            if not isinstance(entry, dict):
+                continue
+            entry_url = str(entry.get("webpage_url") or entry.get("url") or "")
+            if not entry_url.startswith("http"):
+                continue
+            entries.append(
+                {
+                    "id": str(entry.get("id") or ""),
+                    "title": str(entry.get("title") or ""),
+                    "url": entry_url,
+                    "uploader": str(entry.get("uploader") or entry.get("channel") or ""),
+                }
+            )
+    else:
+        single_url = str(info.get("webpage_url") or resolved_url)
+        entries.append(
+            {
+                "id": str(info.get("id") or ""),
+                "title": str(info.get("title") or ""),
+                "url": single_url,
+                "uploader": str(info.get("uploader") or info.get("channel") or ""),
+            }
+        )
+        is_playlist = False
+
+    return {"is_playlist": is_playlist, "entries": entries}
+
+
 def download_audio_from_url(
     url: str,
     output_dir: Path,

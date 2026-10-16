@@ -18,6 +18,8 @@ public:
     void setTempo (double bpm);
     double getTempo() const noexcept;
     void setBeatsPerBar (int beatsPerBar);
+    void setBeatOffsetSeconds (double offsetSeconds);
+    double getBeatOffsetSeconds() const noexcept;
 
     void start();
     void stop();

@@ -43,6 +43,7 @@ struct MetronomeAudioSource::Impl
 {
     PositionProvider positionProvider;
     std::atomic<double> tempoBpm { 120.0 };
+    std::atomic<double> beatOffsetSeconds { 0.0 };
     std::atomic<int> beatsPerBar { 4 };
     std::atomic<bool> playing { false };
 
@@ -99,13 +100,14 @@ struct MetronomeAudioSource::Impl
 
         const auto tempo = juce::jmax (20.0, tempoBpm.load());
         const auto secondsPerBeat = 60.0 / tempo;
+        const auto offsetSeconds = beatOffsetSeconds.load();
 
-        const auto firstBeat = std::ceil ((blockStart + 1e-6) / secondsPerBeat);
-        const auto lastBeat = std::floor ((blockEnd - 1e-6) / secondsPerBeat);
+        const auto firstBeat = std::ceil ((blockStart - offsetSeconds + 1e-6) / secondsPerBeat);
+        const auto lastBeat = std::floor ((blockEnd - offsetSeconds - 1e-6) / secondsPerBeat);
 
         for (auto beat = firstBeat; beat <= lastBeat; beat += 1.0)
         {
-            const auto beatTime = beat * secondsPerBeat;
+            const auto beatTime = offsetSeconds + beat * secondsPerBeat;
             const auto beatOffset = beatTime - blockStart;
             const auto startSample = juce::roundToInt (beatOffset * sampleRate);
             const auto remaining = info.numSamples - startSample;
@@ -139,6 +141,8 @@ void MetronomeAudioSource::setPositionProvider (PositionProvider provider) { imp
 void MetronomeAudioSource::setTempo (double bpm)                            { impl->tempoBpm.store (bpm); }
 double MetronomeAudioSource::getTempo() const noexcept                      { return impl->tempoBpm.load(); }
 void MetronomeAudioSource::setBeatsPerBar (int beatsPerBar)                 { impl->beatsPerBar.store (juce::jlimit (1, 16, beatsPerBar)); }
+void MetronomeAudioSource::setBeatOffsetSeconds (double offsetSeconds)      { impl->beatOffsetSeconds.store (offsetSeconds); }
+double MetronomeAudioSource::getBeatOffsetSeconds() const noexcept          { return impl->beatOffsetSeconds.load(); }
 void MetronomeAudioSource::start()                                          { impl->start(); }
 void MetronomeAudioSource::stop()                                           { impl->stop(); }
 bool MetronomeAudioSource::isPlaying() const noexcept                       { return impl->playing.load(); }

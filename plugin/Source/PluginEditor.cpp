@@ -4,6 +4,7 @@
 #include "Theme.h"
 
 #include <cmath>
+#include <deque>
 #include <thread>
 
 namespace
@@ -740,6 +741,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleLabel (transportTimeLabel, 16.0f, Theme::text());
     styleLabel (playbackSpeedLabel, 11.0f, Theme::textMuted());
     styleLabel (transposeLabel, 11.0f, Theme::textMuted());
+    styleLabel (bpmLabel, 11.0f, Theme::textMuted());
+    styleLabel (beatOffsetLabel, 11.0f, Theme::textMuted());
     styleLabel (masterVolumeLabel, 11.0f, Theme::textMuted());
     styleLabel (emptyTrackStateLabel, 14.0f, Theme::textMuted(), juce::Justification::centred);
 
@@ -769,6 +772,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     transportTimeLabel.setText ("00:00 / 00:00", juce::dontSendNotification);
     playbackSpeedLabel.setText (Strings::get ("transport.speed", "Playback Speed"), juce::dontSendNotification);
     transposeLabel.setText (Strings::get ("transport.key_shift", "Key Shift"), juce::dontSendNotification);
+    bpmLabel.setText ("BPM", juce::dontSendNotification);
+    beatOffsetLabel.setText ("Offset", juce::dontSendNotification);
     masterVolumeLabel.setText (Strings::get ("transport.master_vol", "MASTER VOL"), juce::dontSendNotification);
     emptyTrackStateLabel.setText ("No songs processed yet. Click + to start.", juce::dontSendNotification);
 
@@ -798,6 +803,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (transportTimeLabel);
     addAndMakeVisible (playbackSpeedLabel);
     addAndMakeVisible (transposeLabel);
+    addAndMakeVisible (bpmLabel);
+    addAndMakeVisible (beatOffsetLabel);
     addAndMakeVisible (masterVolumeLabel);
     addAndMakeVisible (emptyTrackStateLabel);
     originalWaveformView.setWaveformAppearance (Theme::accent(), 0.85f, 0.90f);
@@ -1000,6 +1007,27 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         workspaceDirty = true;
         requestPitchPreservedPreviewRate (selectedPlaybackRate);
     };
+
+    const auto styleTempoEditor = [this] (juce::TextEditor& editor, const juce::String& tooltip,
+                                          const juce::String& allowed, int maxLength)
+    {
+        editor.setInputRestrictions (maxLength, allowed);
+        editor.setFont (Theme::bodyFont (12.5f));
+        editor.setJustification (juce::Justification::centred);
+        editor.setTooltip (tooltip);
+        editor.setColour (juce::TextEditor::backgroundColourId, Theme::panel());
+        editor.setColour (juce::TextEditor::outlineColourId, Theme::hairline().withAlpha (0.72f));
+        editor.setColour (juce::TextEditor::focusedOutlineColourId, Theme::focusRing().withAlpha (0.82f));
+        editor.setColour (juce::TextEditor::textColourId, Theme::text());
+        editor.setColour (juce::TextEditor::highlightColourId, Theme::accent().withAlpha (0.18f));
+        editor.setColour (juce::TextEditor::highlightedTextColourId, Theme::text());
+        editor.onFocusLost = [this] { applyTempoEditors(); };
+        editor.onReturnKey = [this] { applyTempoEditors(); };
+    };
+    styleTempoEditor (bpmEditor, Strings::tr ("Tempo override in BPM (leave empty to use the detected value)."), "0123456789", 3);
+    styleTempoEditor (beatOffsetEditor, Strings::tr ("Beat-grid offset in milliseconds, e.g. -120."), "-0123456789", 5);
+    addAndMakeVisible (bpmEditor);
+    addAndMakeVisible (beatOffsetEditor);
 
     processModeBox.addItem ("Full Pipeline", 1);
     processModeBox.addItem ("Stems Only", 2);
@@ -1501,7 +1529,7 @@ void GuitarStemSplitAudioProcessorEditor::resized()
 
     transportPanel.removeFromTop (8);
     auto lowerCluster = transportPanel.removeFromTop (56);
-    auto speedCluster = lowerCluster.removeFromLeft (286);
+    auto speedCluster = lowerCluster.removeFromLeft (316);
     auto knobColumn = lowerCluster.removeFromRight (188);
     lowerCluster.removeFromRight (8);
 
@@ -1521,6 +1549,14 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     transposeLabel.setBounds (transposeRow.removeFromLeft (58));
     transposeRow.removeFromLeft (4);
     transposeBox.setBounds (transposeRow.removeFromLeft (62));
+    transposeRow.removeFromLeft (8);
+    bpmLabel.setBounds (transposeRow.removeFromLeft (34));
+    transposeRow.removeFromLeft (4);
+    bpmEditor.setBounds (transposeRow.removeFromLeft (48));
+    transposeRow.removeFromLeft (6);
+    beatOffsetLabel.setBounds (transposeRow.removeFromLeft (44));
+    transposeRow.removeFromLeft (4);
+    beatOffsetEditor.setBounds (transposeRow.removeFromLeft (52));
 
     auto knobLabel = knobColumn.removeFromTop (14);
     masterVolumeLabel.setBounds (knobLabel.withTrimmedLeft (2));
@@ -1827,8 +1863,8 @@ void GuitarStemSplitAudioProcessorEditor::updateFilter (const juce::String& sear
 
     emptyTrackStateLabel.setText (
         trackSearchText.isNotEmpty()
-          ? "No matching songs. Press Esc to clear search."
-          : "No songs processed yet. Click + to start.",
+          ? Strings::tr ("No matching songs. Press Esc to clear search.")
+          : Strings::tr ("No songs processed yet. Click + to start."),
         juce::dontSendNotification);
 
     trackListBox.updateContent();
@@ -1893,9 +1929,13 @@ void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata&
     saveWorkspaceStateNow();
     activeTrackMetadata = track;
     activeMetronomeBpm = track.bpm.getDoubleValue();
+    activeBeatOffsetSeconds = 0.0;
     if (activeMetronomeBpm <= 0.0)
         metronomeSource.stop();
+    metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
+    metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
     refreshMetronomeControls();
+    refreshTempoEditors();
 
     const juce::File inputFile (track.filePath);
     if (! inputFile.existsAsFile())
@@ -2389,7 +2429,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
         transportStatusLabel.setText ("Transport idle", juce::dontSendNotification);
     else if (previewStretchBusy)
         transportStatusLabel.setText (
-            "Preparing pitch-preserved " + juce::String (juce::roundToInt (requestedPlaybackRate * 100.0)) + "% preview...",
+            Strings::tr ("Preparing pitch-preserved preview: ")
+                + juce::String (juce::roundToInt (requestedPlaybackRate * 100.0)) + "%",
             juce::dontSendNotification
         );
     else if (previewRunning)
@@ -2491,6 +2532,38 @@ void GuitarStemSplitAudioProcessorEditor::refreshMetronomeControls()
         bpmAvailable
             ? "Click track at " + juce::String (juce::roundToInt (activeMetronomeBpm)) + " BPM."
             : "Click track needs the song BPM from a completed run.");
+}
+
+void GuitarStemSplitAudioProcessorEditor::refreshTempoEditors()
+{
+    if (! bpmEditor.hasKeyboardFocus (true))
+        bpmEditor.setText (activeMetronomeBpm > 0.0 ? juce::String (juce::roundToInt (activeMetronomeBpm)) : juce::String(),
+                           juce::dontSendNotification);
+    if (! beatOffsetEditor.hasKeyboardFocus (true))
+        beatOffsetEditor.setText (activeBeatOffsetSeconds != 0.0
+                                      ? juce::String (juce::roundToInt (activeBeatOffsetSeconds * 1000.0))
+                                      : juce::String(),
+                                  juce::dontSendNotification);
+}
+
+void GuitarStemSplitAudioProcessorEditor::applyTempoEditors()
+{
+    const auto bpmText = bpmEditor.getText().trim();
+    const auto parsedBpm = bpmText.isEmpty() ? 0.0 : bpmText.getDoubleValue();
+    if (parsedBpm > 0.0 && parsedBpm >= 30.0 && parsedBpm <= 300.0)
+        activeMetronomeBpm = parsedBpm;
+    else if (bpmText.isEmpty())
+        activeMetronomeBpm = 0.0;
+
+    const auto offsetText = beatOffsetEditor.getText().trim();
+    const auto offsetMs = offsetText.isEmpty() || offsetText == "-" ? 0 : offsetText.getIntValue();
+    activeBeatOffsetSeconds = juce::jlimit (-2.0, 2.0, (double) offsetMs / 1000.0);
+
+    metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
+    metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    workspaceDirty = true;
+    refreshMetronomeControls();
+    refreshTempoEditors();
 }
 
 void GuitarStemSplitAudioProcessorEditor::localiseStaticUi()
@@ -2625,7 +2698,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
         juce::StringArray failures;
         bool cancelled = false;
 
-        const auto runOne = [&] (const juce::String& url, juce::String& errorOut) -> juce::String
+        const auto makeBaseCommand = [&]()
         {
             juce::StringArray cmd;
             juce::StringArray pythonPathEntries;
@@ -2638,6 +2711,76 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             cmd.add (pythonExecutable.getFullPathName());
             cmd.add ("-m");
             cmd.add ("guitar_stem_split");
+            return cmd;
+        };
+
+        const auto extractLastErrorLine = [] (const juce::String& output, const juce::String& prefix)
+        {
+            auto lastLine = output.trim();
+            const auto lastNewline = lastLine.lastIndexOfChar ('\n');
+            if (lastNewline >= 0)
+                lastLine = lastLine.substring (lastNewline + 1).trim();
+            if (lastLine.startsWith (prefix))
+                lastLine = lastLine.fromFirstOccurrenceOf (prefix, false, false).trim();
+            return lastLine;
+        };
+
+        const auto runExpand = [&] (const juce::String& url,
+                                    bool& isPlaylist,
+                                    juce::StringArray& entryUrls,
+                                    juce::String& errorOut) -> bool
+        {
+            auto cmd = makeBaseCommand();
+            cmd.add ("expand-url");
+            cmd.add ("--url");
+            cmd.add (url);
+            cmd.add ("--limit");
+            cmd.add ("50");
+            if (cookiesFromBrowser.isNotEmpty())
+            {
+                cmd.add ("--cookies-from-browser");
+                cmd.add (cookiesFromBrowser);
+            }
+
+            juce::ChildProcess process;
+            if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+            {
+                errorOut = "Unable to start the playlist expansion.";
+                return false;
+            }
+
+            process.waitForProcessToFinish (-1);
+            const auto output = process.readAllProcessOutput();
+            if (process.getExitCode() != 0)
+            {
+                errorOut = extractLastErrorLine (output, "Expand failed:");
+                return false;
+            }
+
+            const auto jsonStart = output.indexOfChar ('{');
+            const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
+            auto* object = parsed.getDynamicObject();
+            if (object == nullptr)
+            {
+                errorOut = "The playlist expansion returned invalid data.";
+                return false;
+            }
+
+            isPlaylist = object->getProperty ("is_playlist").toString() == "true";
+            if (auto* entries = object->getProperty ("entries").getArray())
+                for (const auto& entry : *entries)
+                    if (auto* entryObject = entry.getDynamicObject())
+                    {
+                        const auto entryUrl = entryObject->getProperty ("url").toString();
+                        if (entryUrl.isNotEmpty())
+                            entryUrls.add (entryUrl);
+                    }
+            return true;
+        };
+
+        const auto runOne = [&] (const juce::String& url, juce::String& errorOut) -> juce::String
+        {
+            auto cmd = makeBaseCommand();
             cmd.add ("import-url");
             cmd.add ("--url");
             cmd.add (url);
@@ -2662,12 +2805,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             const auto output = process.readAllProcessOutput();
             if (process.getExitCode() != 0)
             {
-                auto lastLine = output.trim();
-                const auto lastNewline = lastLine.lastIndexOfChar ('\n');
-                if (lastNewline >= 0)
-                    lastLine = lastLine.substring (lastNewline + 1).trim();
-                if (lastLine.startsWith ("Import failed:"))
-                    lastLine = lastLine.fromFirstOccurrenceOf ("Import failed:", false, false).trim();
+                auto lastLine = extractLastErrorLine (output, "Import failed:");
                 errorOut = lastLine.isNotEmpty() ? lastLine : "The URL importer failed.";
                 return {};
             }
@@ -2685,7 +2823,22 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             return {};
         };
 
-        for (int index = 0; index < queue.size(); ++index)
+        struct QueueItem
+        {
+            juce::String url;
+            bool skipExpand;
+        };
+
+        std::deque<QueueItem> pending;
+        for (const auto& url : queue)
+            pending.push_back ({ url, false });
+
+        int processed = 0;
+        int expansions = 0;
+        constexpr int maxQueueItems = 200;
+        constexpr int maxExpansions = 40;
+
+        while (! pending.empty())
         {
             if (cancelToken != nullptr && cancelToken->load())
             {
@@ -2693,19 +2846,47 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
                 break;
             }
 
-            const auto url = queue[index];
-            const auto displayUrl = url.length() > 60 ? url.substring (0, 57) + "..." : url;
-            juce::MessageManager::callAsync ([safeThis, index, total = queue.size(), displayUrl]()
+            auto item = pending.front();
+            pending.pop_front();
+
+            if (! item.skipExpand && expansions < maxExpansions)
+            {
+                bool isPlaylist = false;
+                juce::StringArray entryUrls;
+                juce::String expandError;
+                if (runExpand (item.url, isPlaylist, entryUrls, expandError))
+                {
+                    if (isPlaylist && ! entryUrls.isEmpty())
+                    {
+                        ++expansions;
+                        for (int entryIndex = entryUrls.size() - 1; entryIndex >= 0; --entryIndex)
+                        {
+                            if (processed + (int) pending.size() >= maxQueueItems)
+                                break;
+                            pending.push_front ({ entryUrls[entryIndex], true });
+                        }
+                        continue;
+                    }
+
+                    if (! entryUrls.isEmpty())
+                        item.url = entryUrls[0];
+                }
+            }
+
+            ++processed;
+            const auto displayUrl = item.url.length() > 60 ? item.url.substring (0, 57) + "..." : item.url;
+            const auto totalKnown = processed + (int) pending.size();
+            juce::MessageManager::callAsync ([safeThis, processed, totalKnown, displayUrl]()
             {
                 if (safeThis == nullptr)
                     return;
-                safeThis->statusLabel.setText ("Importing " + juce::String (index + 1) + "/" + juce::String (total)
+                safeThis->statusLabel.setText (Strings::tr ("Importing ") + juce::String (processed) + "/" + juce::String (totalKnown)
                                                    + ": " + displayUrl,
                                                juce::dontSendNotification);
             });
 
             juce::String error;
-            const auto file = runOne (url, error);
+            const auto file = runOne (item.url, error);
             if (file.isNotEmpty())
                 downloaded.add (file);
             else
@@ -2724,7 +2905,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             if (downloaded.isEmpty())
             {
                 const auto detail = failures.isEmpty()
-                                        ? juce::String ("no files were downloaded")
+                                        ? Strings::tr ("no files were downloaded")
                                         : failures.joinIntoString ("; ").substring (0, 240);
                 safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + detail,
                                                juce::dontSendNotification);
@@ -2732,11 +2913,11 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             }
 
             const juce::File first (downloaded[0]);
-            juce::String summary = cancelled ? juce::String ("Import cancelled. ") : juce::String();
-            summary << "Imported " << downloaded.size() << " file(s)";
+            juce::String summary = cancelled ? Strings::tr ("Import cancelled. ") : juce::String();
+            summary << Strings::tr ("Imported ") << downloaded.size() << Strings::tr (" file(s)");
             if (! failures.isEmpty())
-                summary << ", " << failures.size() << " failed";
-            summary << (downloaded.size() > 1 ? ". Starting with: " : ": ") << first.getFileName();
+                summary << Strings::tr (", failed: ") << failures.size();
+            summary << (downloaded.size() > 1 ? Strings::tr (". Starting with: ") : ": ") << first.getFileName();
             safeThis->statusLabel.setText (summary, juce::dontSendNotification);
             safeThis->audioProcessor.setSelectedInputFile (first);
             safeThis->showSplitConfigurationDialog();
@@ -2841,6 +3022,7 @@ void GuitarStemSplitAudioProcessorEditor::startPreviewPlayback()
     if (metronomeEnabled && activeMetronomeBpm > 0.0)
     {
         metronomeSource.setTempo (activeMetronomeBpm);
+        metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
         metronomeSource.reset (startPosition);
         metronomeSource.start();
     }
@@ -2857,7 +3039,8 @@ void GuitarStemSplitAudioProcessorEditor::beginCountIn()
 {
     countInPending = true;
     metronomeSource.setTempo (activeMetronomeBpm);
-    metronomeSource.reset (0.0);
+    metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    metronomeSource.reset (juce::jmax (0.0, activeBeatOffsetSeconds - 0.001));
     metronomeSource.start();
     countInEndAtMs = juce::Time::getMillisecondCounterHiRes()
                      + juce::roundToInt (4.0 * 60.0 / activeMetronomeBpm * 1000.0);
@@ -2881,6 +3064,7 @@ void GuitarStemSplitAudioProcessorEditor::syncMetronomeToPlaybackState()
     if (shouldClick)
     {
         metronomeSource.setTempo (activeMetronomeBpm);
+        metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
         if (! metronomeSource.isPlaying())
             metronomeSource.start();
     }
@@ -2957,6 +3141,10 @@ bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow()
     }
     state->setProperty ("speed", juce::var (selectedPlaybackRate));
     state->setProperty ("key", juce::var (selectedTransposeSemiTones));
+    if (activeMetronomeBpm > 0.0)
+        state->setProperty ("bpm", juce::var (activeMetronomeBpm));
+    if (activeBeatOffsetSeconds != 0.0)
+        state->setProperty ("beat_offset_seconds", juce::var (activeBeatOffsetSeconds));
 
     const auto stateFile = getApplicationSupportStateDirectory().getChildFile ("workspace-state.json");
     stateFile.getParentDirectory().createDirectory();
@@ -3043,6 +3231,17 @@ void GuitarStemSplitAudioProcessorEditor::applyWorkspaceStateForActiveTrack()
         transposeBox.setSelectedId (selectedTransposeSemiTones + 13, juce::dontSendNotification);
         realtimeStretchSource.setPitchSemiTones (selectedTransposeSemiTones);
     }
+
+    const auto bpm = state->getProperty ("bpm");
+    if (bpm.isDouble() && (double) bpm >= 30.0 && (double) bpm <= 300.0)
+        activeMetronomeBpm = (double) bpm;
+    const auto beatOffset = state->getProperty ("beat_offset_seconds");
+    if (beatOffset.isDouble() && std::abs ((double) beatOffset) <= 2.0)
+        activeBeatOffsetSeconds = (double) beatOffset;
+    metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
+    metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    refreshMetronomeControls();
+    refreshTempoEditors();
 
     refreshStemSelectionVisuals();
     refreshSpeedButtons();
@@ -4163,9 +4362,53 @@ juce::String GuitarStemSplitAudioProcessorEditor::formatElapsedLabel (double ela
     const auto seconds = totalSeconds % 60;
 
     if (hours > 0)
-        return juce::String::formatted ("%d:%02d:%02d elapsed", hours, minutes, seconds);
+        return Strings::tr ("elapsed ") + juce::String::formatted ("%d:%02d:%02d", hours, minutes, seconds);
 
-    return juce::String::formatted ("%02d:%02d elapsed", minutes, seconds);
+    return Strings::tr ("elapsed ") + juce::String::formatted ("%02d:%02d", minutes, seconds);
+}
+
+juce::String GuitarStemSplitAudioProcessorEditor::translateBackendMessage (const juce::String& message) const
+{
+    if (! Strings::isChineseLocale() || message.isEmpty())
+        return message;
+
+    // The Python backend keeps emitting an English status protocol (the app parses
+    // prefixes like "Demucs chunk "); translation happens only at display time.
+    if (message == "Stage 4/4: Writing manifest"
+        || message == "Stage 4/4: Separation finished"
+        || message == "Stage 2/4: Separating guitar stem into lead and rhythm"
+        || message == "Stage 2/4: Re-extracting guitar lane with becruily Mel-Band RoFormer")
+        return Strings::tr (message);
+
+    if (message.startsWith ("Stage 1/4: Preparing pipeline on "))
+    {
+        const auto device = message.fromFirstOccurrenceOf ("Stage 1/4: Preparing pipeline on ", false, false).trim();
+        return Strings::tr ("Stage 1/4: Preparing pipeline on ") + device;
+    }
+
+    if (message.startsWith ("Stage 2/4: Starting ") && message.contains (" on "))
+    {
+        const auto rest = message.fromFirstOccurrenceOf ("Stage 2/4: Starting ", false, false);
+        const auto model = rest.upToFirstOccurrenceOf (" on ", false, false);
+        const auto file = rest.fromFirstOccurrenceOf (" on ", false, false);
+        return Strings::tr ("Stage 2/4: Starting ") + model + Strings::tr (" on ") + file;
+    }
+
+    if (message.startsWith ("Stage 2/4: Demucs chunk ") && message.contains (" complete... elapsed "))
+    {
+        const auto rest = message.fromFirstOccurrenceOf ("Stage 2/4: Demucs chunk ", false, false);
+        const auto progress = rest.upToFirstOccurrenceOf (" complete... elapsed ", false, false);
+        const auto elapsed = rest.fromFirstOccurrenceOf (" complete... elapsed ", false, false);
+        return Strings::tr ("Stage 2/4: Demucs chunk ") + progress + Strings::tr (" complete... elapsed ") + elapsed;
+    }
+
+    if (message.startsWith ("Stage 2/4: Exporting stem "))
+    {
+        const auto rest = message.fromFirstOccurrenceOf ("Stage 2/4: Exporting stem ", false, false);
+        return Strings::tr ("Stage 2/4: Exporting stem ") + rest;
+    }
+
+    return message;
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::buildRunningSummary (const BackendBridge::Status& status) const
@@ -4178,7 +4421,7 @@ juce::String GuitarStemSplitAudioProcessorEditor::buildRunningSummary (const Bac
     if (status.message.contains ("Demucs chunk "))
     {
         parts.add (
-            "Chunk "
+            Strings::tr ("Chunk ")
             + status.message.fromFirstOccurrenceOf ("Demucs chunk ", false, false)
                   .upToFirstOccurrenceOf (" complete", false, false)
         );
@@ -4186,26 +4429,26 @@ juce::String GuitarStemSplitAudioProcessorEditor::buildRunningSummary (const Bac
     else if (status.message.contains ("Exporting stem "))
     {
         parts.add (
-            "Export "
+            Strings::tr ("Export ")
             + status.message.fromFirstOccurrenceOf ("Exporting stem ", false, false)
                   .upToFirstOccurrenceOf (" (", false, false)
         );
     }
     else if (status.phase == "prepare")
     {
-        parts.add ("Preparing");
+        parts.add (Strings::tr ("Preparing"));
     }
     else if (status.phase == "stage-1" && status.message.isNotEmpty())
     {
-        parts.add (status.message);
+        parts.add (translateBackendMessage (status.message));
     }
     else if (status.phase == "finalize")
     {
-        parts.add ("Finalizing");
+        parts.add (Strings::tr ("Finalizing"));
     }
     else if (status.phase == "stage-2" && status.message.isNotEmpty())
     {
-        parts.add (status.message);
+        parts.add (translateBackendMessage (status.message));
     }
 
     if (runStartedAt.toMilliseconds() > 0)
@@ -4221,7 +4464,7 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
 {
     updateRunningTelemetry (status);
     progressValue = status.progress;
-    auto text = status.message;
+    auto text = translateBackendMessage (status.message);
 
     if (status.failed && status.error.isNotEmpty())
         text = text + "\n" + status.error.upToFirstOccurrenceOf ("\n", false, false);
@@ -4245,32 +4488,32 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
     if (isMelBandRoformerWorkflow (audioProcessor.getSelectedModelPreset()))
     {
         stepsLabel.setText(
-            "Workflow: Mel Guitar + Lead/Rhythm\n"
-            "1. Prepare: " + phaseState ("prepare") + "\n"
-            "2. Mel guitar isolate: " + phaseState ("stage-1") + "\n"
-            "3. Local lead/rhythm split: " + phaseState ("stage-2") + "\n"
-            "4. Finalize export: " + phaseState ("finalize"),
+            Strings::tr ("Workflow: Mel Guitar + Lead/Rhythm") + "\n"
+            + Strings::tr ("1. Prepare: ") + Strings::tr (phaseState ("prepare")) + "\n"
+            + Strings::tr ("2. Mel guitar isolate: ") + Strings::tr (phaseState ("stage-1")) + "\n"
+            + Strings::tr ("3. Local lead/rhythm split: ") + Strings::tr (phaseState ("stage-2")) + "\n"
+            + Strings::tr ("4. Finalize export: ") + Strings::tr (phaseState ("finalize")),
             juce::dontSendNotification
         );
     }
     else if (audioProcessor.getSelectedProcessMode() == "stems-only")
     {
         stepsLabel.setText(
-            "Workflow: 6 Stems Only\n"
-            "1. Prepare: " + phaseState ("prepare") + "\n"
-            "2. Demucs 6 stems: " + phaseState ("stage-1") + "\n"
-            "3. Finalize export: " + phaseState ("finalize"),
+            Strings::tr ("Workflow: 6 Stems Only") + "\n"
+            + Strings::tr ("1. Prepare: ") + Strings::tr (phaseState ("prepare")) + "\n"
+            + Strings::tr ("2. Demucs 6 stems: ") + Strings::tr (phaseState ("stage-1")) + "\n"
+            + Strings::tr ("3. Finalize export: ") + Strings::tr (phaseState ("finalize")),
             juce::dontSendNotification
         );
     }
     else
     {
         stepsLabel.setText(
-            "Workflow: 6 Stems + Lead/Rhythm\n"
-            "1. Prepare: " + phaseState ("prepare") + "\n"
-            "2. Demucs 6 stems: " + phaseState ("stage-1") + "\n"
-            "3. MVSep Lead/Rhythm: " + phaseState ("stage-2") + "\n"
-            "4. Finalize export: " + phaseState ("finalize"),
+            Strings::tr ("Workflow: 6 Stems + Lead/Rhythm") + "\n"
+            + Strings::tr ("1. Prepare: ") + Strings::tr (phaseState ("prepare")) + "\n"
+            + Strings::tr ("2. Demucs 6 stems: ") + Strings::tr (phaseState ("stage-1")) + "\n"
+            + Strings::tr ("3. MVSep Lead/Rhythm: ") + Strings::tr (phaseState ("stage-2")) + "\n"
+            + Strings::tr ("4. Finalize export: ") + Strings::tr (phaseState ("finalize")),
             juce::dontSendNotification
         );
     }
@@ -4279,9 +4522,9 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
         manifestLabel.setText (Strings::tr ("Manifest: ") + status.manifestFile.getFullPathName(), juce::dontSendNotification);
     else
         manifestLabel.setText (
-            "Preset: " + audioProcessor.getSelectedPreset()
-            + "  |  Workflow: " + currentWorkflowLabel()
-            + "  |  Format: " + audioProcessor.getSelectedOutputFormat().toUpperCase(),
+            Strings::tr ("Preset: ") + audioProcessor.getSelectedPreset()
+            + "  |  " + Strings::tr ("Workflow: ") + currentWorkflowLabel()
+            + "  |  " + Strings::tr ("Format: ") + audioProcessor.getSelectedOutputFormat().toUpperCase(),
             juce::dontSendNotification
         );
 
@@ -4290,12 +4533,14 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
 
     if (status.finished && ! status.failed)
     {
+        auto summary = status.resultSummary;
+        if (summary.startsWith ("Done in "))
+            summary = Strings::tr ("Done in ") + summary.fromFirstOccurrenceOf ("Done in ", false, false);
         resultDetailLabel.setText (
-            status.resultSummary.isNotEmpty() ? status.resultSummary
-                                              : "Task completed successfully.",
+            summary.isNotEmpty() ? summary : Strings::tr ("Task completed successfully."),
             juce::dontSendNotification
         );
-        errorDetailLabel.setText ("No errors.", juce::dontSendNotification);
+        errorDetailLabel.setText (Strings::tr ("No errors."), juce::dontSendNotification);
     }
     else if (status.failed)
     {
@@ -4318,10 +4563,10 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
         const auto runningSummary = buildRunningSummary (status);
         resultDetailLabel.setText (
             runningSummary.isNotEmpty() ? runningSummary
-                                        : "Live summary appears here while a task is running.",
+                                        : Strings::tr ("Live summary appears here while a task is running."),
             juce::dontSendNotification
         );
-        errorDetailLabel.setText ("No errors.", juce::dontSendNotification);
+        errorDetailLabel.setText (Strings::tr ("No errors."), juce::dontSendNotification);
     }
 
     runButton.setEnabled (! status.running);
