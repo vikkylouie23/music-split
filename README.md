@@ -241,7 +241,12 @@ guitar-stem-split import-url --url "https://..." --output /absolute/path/folder
 Only import content you have the rights to process. Downloads are single-track, audio-only.
 MP3/WAV/FLAC conversion requires `ffmpeg` (`brew install ffmpeg`); `--keep-original`
 downloads the source stream unchanged. The standalone app exposes the same flow through
-the **Import Link** button in the source panel.
+the **Import Link** button in the source panel, where you can paste several links at once
+(the queue downloads them one by one and can be cancelled between items).
+
+YouTube and Bilibili links are supported. b23.tv short links are resolved automatically,
+and `--cookies-from-browser safari|chrome|edge|firefox` (or the dialog checkbox) lets the
+importer reuse a browser session for login-required content.
 
 ### Plugin formats and language
 

@@ -6,6 +6,8 @@
 
 #include <optional>
 #include <set>
+#include <atomic>
+#include <memory>
 
 #include "PluginProcessor.h"
 #include "Icons.h"
@@ -187,7 +189,9 @@ private:
     void refreshMetronomeControls();
     void localiseStaticUi();
     void showUrlImportDialog();
-    void startUrlImport (const juce::String& url, const juce::String& format);
+    void startUrlImport (const juce::StringArray& urls,
+                         const juce::String& format,
+                         const juce::String& cookiesFromBrowser);
     void startPreviewPlayback();
     void beginCountIn();
     void finishCountInAndPlay();
@@ -383,6 +387,7 @@ private:
     bool workspaceDirty = false;
     juce::uint32 lastWorkspaceSaveAtMs = 0;
     bool urlImportInProgress = false;
+    std::shared_ptr<std::atomic<bool>> urlImportCancelToken;
     double selectedPlaybackRate = 1.0;
     double requestedPlaybackRate = 1.0;
     int selectedTransposeSemiTones = 0;

@@ -2551,14 +2551,16 @@ void GuitarStemSplitAudioProcessorEditor::showUrlImportDialog()
 {
     if (urlImportInProgress)
     {
-        statusLabel.setText (Strings::tr ("Import is already running."), juce::dontSendNotification);
+        if (urlImportCancelToken != nullptr)
+            urlImportCancelToken->store (true);
+        statusLabel.setText (Strings::tr ("Cancelling after the current item..."), juce::dontSendNotification);
         return;
     }
 
     auto dialog = std::make_unique<UrlImportDialog>();
-    dialog->onImport = [this] (const juce::String& url, const juce::String& format)
+    dialog->onImport = [this] (const juce::StringArray& urls, const juce::String& format, const juce::String& cookiesFromBrowser)
     {
-        startUrlImport (url, format);
+        startUrlImport (urls, format, cookiesFromBrowser);
     };
 
     juce::DialogWindow::LaunchOptions options;
@@ -2570,23 +2572,34 @@ void GuitarStemSplitAudioProcessorEditor::showUrlImportDialog()
     options.resizable = false;
     options.componentToCentreAround = this;
     if (auto* window = options.launchAsync())
-        window->setResizeLimits (620, 300, 620, 300);
+        window->setResizeLimits (640, 400, 640, 400);
 }
 
-void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::String& url, const juce::String& format)
+void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArray& urls,
+                                                          const juce::String& format,
+                                                          const juce::String& cookiesFromBrowser)
 {
     if (urlImportInProgress)
     {
-        statusLabel.setText (Strings::tr ("Import is already running."), juce::dontSendNotification);
+        if (urlImportCancelToken != nullptr)
+            urlImportCancelToken->store (true);
+        statusLabel.setText (Strings::tr ("Cancelling after the current item..."), juce::dontSendNotification);
         return;
     }
 
-    const auto trimmedUrl = url.trim();
-    if (trimmedUrl.isEmpty())
+    juce::StringArray queue;
+    for (const auto& candidate : urls)
+    {
+        const auto trimmed = candidate.trim();
+        if (trimmed.isNotEmpty())
+            queue.add (trimmed);
+    }
+    if (queue.isEmpty())
         return;
 
     urlImportInProgress = true;
-    importLinkButton.setEnabled (false);
+    urlImportCancelToken = std::make_shared<std::atomic<bool>> (false);
+    importLinkButton.setButtonText (Strings::tr ("Cancel Import"));
     statusLabel.setText (Strings::tr ("Importing audio from URL..."), juce::dontSendNotification);
 
     const auto runtime = resolvePreviewStretchRuntime();
@@ -2597,80 +2610,128 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::String& ur
     const auto pythonRoot = runtime.pythonRoot;
     const auto sitePackages = runtime.sitePackages;
     const auto pythonExecutable = runtime.pythonExecutable;
+    const auto cancelToken = urlImportCancelToken;
 
-    std::thread ([safeThis, trimmedUrl, format, pythonRoot, sitePackages, pythonExecutable, outputDir]() mutable
+    std::thread ([safeThis, queue, format, cookiesFromBrowser, pythonRoot, sitePackages, pythonExecutable, outputDir, cancelToken]() mutable
     {
-        juce::StringArray cmd;
-        juce::StringArray pythonPathEntries;
-        pythonPathEntries.add (pythonRoot.getFullPathName());
-        if (sitePackages.isDirectory())
-            pythonPathEntries.add (sitePackages.getFullPathName());
+        juce::StringArray downloaded;
+        juce::StringArray failures;
+        bool cancelled = false;
 
-        cmd.add ("/usr/bin/env");
-        cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
-        cmd.add (pythonExecutable.getFullPathName());
-        cmd.add ("-m");
-        cmd.add ("guitar_stem_split");
-        cmd.add ("import-url");
-        cmd.add ("--url");
-        cmd.add (trimmedUrl);
-        cmd.add ("--output");
-        cmd.add (outputDir.getFullPathName());
-        cmd.add ("--format");
-        cmd.add (format);
-
-        juce::String errorText;
-        juce::String downloadedPath;
-        juce::ChildProcess process;
-
-        if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        const auto runOne = [&] (const juce::String& url, juce::String& errorOut) -> juce::String
         {
-            errorText = "Unable to start the URL importer.";
-        }
-        else
-        {
+            juce::StringArray cmd;
+            juce::StringArray pythonPathEntries;
+            pythonPathEntries.add (pythonRoot.getFullPathName());
+            if (sitePackages.isDirectory())
+                pythonPathEntries.add (sitePackages.getFullPathName());
+
+            cmd.add ("/usr/bin/env");
+            cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+            cmd.add (pythonExecutable.getFullPathName());
+            cmd.add ("-m");
+            cmd.add ("guitar_stem_split");
+            cmd.add ("import-url");
+            cmd.add ("--url");
+            cmd.add (url);
+            cmd.add ("--output");
+            cmd.add (outputDir.getFullPathName());
+            cmd.add ("--format");
+            cmd.add (format);
+            if (cookiesFromBrowser.isNotEmpty())
+            {
+                cmd.add ("--cookies-from-browser");
+                cmd.add (cookiesFromBrowser);
+            }
+
+            juce::ChildProcess process;
+            if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+            {
+                errorOut = "Unable to start the URL importer.";
+                return {};
+            }
+
             process.waitForProcessToFinish (-1);
             const auto output = process.readAllProcessOutput();
             if (process.getExitCode() != 0)
             {
-                errorText = output.isNotEmpty() ? output.trim() : "The URL importer failed.";
+                auto lastLine = output.trim();
+                const auto lastNewline = lastLine.lastIndexOfChar ('\n');
+                if (lastNewline >= 0)
+                    lastLine = lastLine.substring (lastNewline + 1).trim();
+                if (lastLine.startsWith ("Import failed:"))
+                    lastLine = lastLine.fromFirstOccurrenceOf ("Import failed:", false, false).trim();
+                errorOut = lastLine.isNotEmpty() ? lastLine : "The URL importer failed.";
+                return {};
             }
-            else
+
+            const auto jsonStart = output.indexOfChar ('{');
+            const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
+            if (auto* object = parsed.getDynamicObject())
             {
-                const auto jsonStart = output.indexOfChar ('{');
-                const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
-                if (auto* object = parsed.getDynamicObject())
-                    downloadedPath = object->getProperty ("file").toString();
-                if (downloadedPath.isEmpty())
-                    errorText = "The URL importer did not report an output file.";
+                const auto file = object->getProperty ("file").toString();
+                if (file.isNotEmpty())
+                    return file;
             }
+
+            errorOut = "The URL importer did not report an output file.";
+            return {};
+        };
+
+        for (int index = 0; index < queue.size(); ++index)
+        {
+            if (cancelToken != nullptr && cancelToken->load())
+            {
+                cancelled = true;
+                break;
+            }
+
+            const auto url = queue[index];
+            const auto displayUrl = url.length() > 60 ? url.substring (0, 57) + "..." : url;
+            juce::MessageManager::callAsync ([safeThis, index, total = queue.size(), displayUrl]()
+            {
+                if (safeThis == nullptr)
+                    return;
+                safeThis->statusLabel.setText ("Importing " + juce::String (index + 1) + "/" + juce::String (total)
+                                                   + ": " + displayUrl,
+                                               juce::dontSendNotification);
+            });
+
+            juce::String error;
+            const auto file = runOne (url, error);
+            if (file.isNotEmpty())
+                downloaded.add (file);
+            else
+                failures.add (displayUrl + " - " + error);
         }
 
-        juce::MessageManager::callAsync ([safeThis, errorText, downloadedPath]() mutable
+        juce::MessageManager::callAsync ([safeThis, downloaded, failures, cancelled]() mutable
         {
             if (safeThis == nullptr)
                 return;
 
             safeThis->urlImportInProgress = false;
-            safeThis->importLinkButton.setEnabled (true);
+            safeThis->urlImportCancelToken = nullptr;
+            safeThis->importLinkButton.setButtonText (Strings::tr ("Import Link"));
 
-            if (errorText.isNotEmpty())
+            if (downloaded.isEmpty())
             {
-                safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + errorText.substring (0, 240),
+                const auto detail = failures.isEmpty()
+                                        ? juce::String ("no files were downloaded")
+                                        : failures.joinIntoString ("; ").substring (0, 240);
+                safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + detail,
                                                juce::dontSendNotification);
                 return;
             }
 
-            const juce::File downloaded (downloadedPath);
-            if (! downloaded.existsAsFile())
-            {
-                safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + downloadedPath,
-                                               juce::dontSendNotification);
-                return;
-            }
-
-            safeThis->audioProcessor.setSelectedInputFile (downloaded);
-            safeThis->statusLabel.setText ("Imported: " + downloaded.getFileName(), juce::dontSendNotification);
+            const juce::File first (downloaded[0]);
+            juce::String summary = cancelled ? juce::String ("Import cancelled. ") : juce::String();
+            summary << "Imported " << downloaded.size() << " file(s)";
+            if (! failures.isEmpty())
+                summary << ", " << failures.size() << " failed";
+            summary << (downloaded.size() > 1 ? ". Starting with: " : ": ") << first.getFileName();
+            safeThis->statusLabel.setText (summary, juce::dontSendNotification);
+            safeThis->audioProcessor.setSelectedInputFile (first);
             safeThis->showSplitConfigurationDialog();
         });
     }).detach();

@@ -3,6 +3,30 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+SHORT_LINK_HOSTS = {"b23.tv", "www.b23.tv"}
+
+
+def resolve_short_url(url: str, *, timeout_seconds: float = 10.0) -> str:
+    """Resolve bilibili's b23.tv short links to the canonical video URL.
+
+    Falls back to the original URL when the redirect cannot be resolved (the
+    importer will surface yt-dlp's own error in that case).
+    """
+    try:
+        from urllib.parse import urlparse
+
+        host = (urlparse(url).hostname or "").lower()
+        if host not in SHORT_LINK_HOSTS:
+            return url
+
+        import requests
+
+        response = requests.get(url, allow_redirects=True, timeout=timeout_seconds, headers={"User-Agent": "Mozilla/5.0"})
+        final_url = str(response.url)
+        return final_url if final_url.startswith("http") else url
+    except Exception:
+        return url
+
 
 def download_audio_from_url(
     url: str,
@@ -10,6 +34,7 @@ def download_audio_from_url(
     *,
     audio_format: str = "mp3",
     convert: bool = True,
+    cookies_from_browser: str | None = None,
     quiet: bool = True,
 ) -> Path:
     """Download a single track's audio via yt-dlp.
@@ -19,6 +44,10 @@ def download_audio_from_url(
 
     With `convert=True` the downloaded stream is transcoded to `audio_format` with
     ffmpeg (required). With `convert=False` the best audio stream is kept as-is.
+
+    `cookies_from_browser` accepts values like "safari", "chrome", or "chrome:Profile 1"
+    and lets yt-dlp reuse a browser session for login-required content (bilibili,
+    members-only YouTube videos, ...).
     """
     try:
         import yt_dlp
@@ -28,15 +57,18 @@ def download_audio_from_url(
         ) from exc
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    resolved_url = resolve_short_url(url)
     options: dict[str, object] = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
-        "outtmpl": str(output_dir / "%(title)s.%(ext)s"),
+        "outtmpl": str(output_dir / "%(title)s [%(id)s].%(ext)s"),
         "quiet": quiet,
         "no_warnings": quiet,
         "noprogress": quiet,
         "noplaylist": True,
         "restrictfilenames": True,
     }
+    if cookies_from_browser:
+        options["cookiesfrombrowser"] = tuple(cookies_from_browser.split(":"))
     if convert:
         if shutil.which("ffmpeg") is None:
             raise RuntimeError(
@@ -52,7 +84,7 @@ def download_audio_from_url(
         ]
 
     with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=True)
+        info = ydl.extract_info(resolved_url, download=True)
 
     if "entries" in info:
         first = info["entries"][0]

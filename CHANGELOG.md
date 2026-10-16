@@ -1,5 +1,12 @@
 # Changelog
 
+## competitive-p2-import-queue-bilibili-2026-10-16
+
+- Import queue: the URL dialog accepts multiple links (one per line) and downloads them sequentially in the background with per-item progress; clicking the Import Link button again cancels after the current item.
+- Bilibili support: b23.tv short links are resolved to canonical video URLs before download; browser cookies can be reused (`--cookies-from-browser safari|chrome|edge|firefox`, also exposed as a dialog option) for login-required quality.
+- Download filenames now include the source id to avoid same-title collisions.
+- Verified the queue path end-to-end against a local HTTP server (two files); 64 Python tests green.
+
 ## competitive-p2-import-ui-i18n-2026-10-16
 
 - Added the in-app URL import flow: an "Import Link" button opens a styled dialog (URL + MP3/WAV/FLAC), downloads via the Python `import-url` command in a background thread, then opens the split configuration with the downloaded file prefilled.

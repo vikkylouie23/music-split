@@ -13,7 +13,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    std::function<void(const juce::String& url, const juce::String& format)> onImport;
+    std::function<void(const juce::StringArray& urls,
+                       const juce::String& format,
+                       const juce::String& cookiesFromBrowser)> onImport;
     std::function<void()> onCancel;
 
 private:
@@ -29,6 +31,8 @@ private:
     juce::Label noteLabel;
     juce::TextEditor urlEditor;
     juce::ComboBox formatBox;
+    juce::ToggleButton useCookiesToggle { "Use browser cookies (for login-required videos)" };
+    juce::ComboBox cookieBrowserBox;
     juce::TextButton importButton { "Import" };
     juce::TextButton cancelButton { "Cancel" };
 

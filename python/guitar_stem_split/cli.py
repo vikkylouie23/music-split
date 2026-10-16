@@ -173,6 +173,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Download the source audio without ffmpeg conversion (no ffmpeg required).",
     )
+    import_url.add_argument(
+        "--cookies-from-browser",
+        help="Reuse browser cookies (e.g. safari, chrome, 'chrome:Profile 1') for login-required content.",
+    )
 
     return parser
 
@@ -402,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output.resolve(),
                 audio_format=args.format,
                 convert=not args.keep_original,
+                cookies_from_browser=args.cookies_from_browser,
             )
         except RuntimeError as exc:
             print(f"Import failed: {exc}", file=sys.stderr)
