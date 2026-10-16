@@ -8,5 +8,9 @@ namespace Strings
 // supported language, otherwise the English fallback. Set GSS_LANG=zh to force Chinese.
 juce::String get (const char* key, const juce::String& englishFallback);
 
+// Looks up a translation by the English source text itself. Falls back to the
+// English text when no translation exists.
+juce::String tr (const juce::String& englishText);
+
 bool isChineseLocale();
 }

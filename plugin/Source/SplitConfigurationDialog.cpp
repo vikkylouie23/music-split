@@ -1,5 +1,7 @@
 #include "SplitConfigurationDialog.h"
 
+#include "Strings.h"
+
 namespace
 {
 constexpr auto defaultModelPreset = "default";
@@ -59,10 +61,10 @@ bool isMelWorkflow (const SplitConfiguration& configuration)
 juce::String workflowActionLabel (const SplitConfiguration& configuration)
 {
     if (isMelWorkflow (configuration))
-        return "Start Mel Guitar + Lead/Rhythm";
+        return Strings::tr ("Start Mel Guitar + Lead/Rhythm");
     if (configuration.processMode == "stems-only")
-        return "Start Split To 6 Stems";
-    return "Start Split To 6 Stems + Lead/Rhythm";
+        return Strings::tr ("Start Split To 6 Stems");
+    return Strings::tr ("Start Split To 6 Stems + Lead/Rhythm");
 }
 } // namespace
 
@@ -76,19 +78,19 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
     if (configuration.inputFile.existsAsFile() && configuration.outputDirectory == juce::File())
         configuration.outputDirectory = defaultOutputDirectoryForInput (configuration.inputFile);
 
-    titleLabel.setText ("Add Song to Split", juce::dontSendNotification);
+    titleLabel.setText (Strings::tr ("Add Song to Split"), juce::dontSendNotification);
     titleLabel.setFont (Theme::headlineFont (22.0f));
     titleLabel.setColour (juce::Label::textColourId, Theme::text());
     addAndMakeVisible (titleLabel);
 
-    subtitleLabel.setText ("Configure a new separation task and add it to the track explorer.", juce::dontSendNotification);
+    subtitleLabel.setText (Strings::tr ("Configure a new separation task and add it to the track explorer."), juce::dontSendNotification);
     styleDialogLabel (subtitleLabel, 14.0f, Theme::textMuted());
     addAndMakeVisible (subtitleLabel);
 
-    sourceSectionLabel.setText ("Source", juce::dontSendNotification);
-    presetSectionLabel.setText ("Preset", juce::dontSendNotification);
-    workflowSectionLabel.setText ("Workflow", juce::dontSendNotification);
-    outputSectionLabel.setText ("Export", juce::dontSendNotification);
+    sourceSectionLabel.setText (Strings::tr ("Source"), juce::dontSendNotification);
+    presetSectionLabel.setText (Strings::tr ("Preset"), juce::dontSendNotification);
+    workflowSectionLabel.setText (Strings::tr ("Workflow"), juce::dontSendNotification);
+    outputSectionLabel.setText (Strings::tr ("Export"), juce::dontSendNotification);
     for (auto* label : { &sourceSectionLabel, &presetSectionLabel, &workflowSectionLabel, &outputSectionLabel })
     {
         styleDialogLabel (*label, 12.0f, Theme::accentSoft());
@@ -110,9 +112,16 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
     styleDialogButton (fullSplitButton, Theme::panelAlt(), Theme::text());
     styleDialogButton (startButton, Theme::accent(), juce::Colours::black);
     styleDialogButton (cancelButton, Theme::panelAlt(), Theme::text());
-    stemsOnlyButton.setButtonText ("6 Stems Only");
-    melGuitarButton.setButtonText ("Mel Guitar + Lead/Rhythm");
-    fullSplitButton.setButtonText ("6 Stems + Lead/Rhythm");
+    chooseSongButton.setButtonText (Strings::tr ("Choose Song"));
+    chooseFolderButton.setButtonText (Strings::tr ("Export Folder"));
+    ultraButton.setButtonText (Strings::tr ("Ultra Clean"));
+    balancedButton.setButtonText (Strings::tr ("Balanced"));
+    fasterButton.setButtonText (Strings::tr ("Faster"));
+    stemsOnlyButton.setButtonText (Strings::tr ("6 Stems Only"));
+    melGuitarButton.setButtonText (Strings::tr ("Mel Guitar + Lead/Rhythm"));
+    fullSplitButton.setButtonText (Strings::tr ("6 Stems + Lead/Rhythm"));
+    startButton.setButtonText (Strings::tr ("Start"));
+    cancelButton.setButtonText (Strings::tr ("Cancel"));
 
     for (auto* button : { &chooseSongButton, &chooseFolderButton, &ultraButton, &balancedButton, &fasterButton,
                           &stemsOnlyButton, &melGuitarButton, &fullSplitButton, &startButton, &cancelButton })

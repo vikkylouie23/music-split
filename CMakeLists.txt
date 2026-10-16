@@ -99,6 +99,8 @@ target_sources(GuitarStemSplit
     plugin/Source/RealtimeTimeStretchAudioSource.h
     plugin/Source/SplitConfigurationDialog.cpp
     plugin/Source/SplitConfigurationDialog.h
+    plugin/Source/UrlImportDialog.cpp
+    plugin/Source/UrlImportDialog.h
     plugin/Source/Theme.cpp
     plugin/Source/Theme.h
     plugin/Source/StemLaneView.cpp
@@ -185,6 +187,8 @@ add_executable(gss_preview_smoke
   plugin/Source/RealtimeTimeStretchAudioSource.h
   plugin/Source/SplitConfigurationDialog.cpp
   plugin/Source/SplitConfigurationDialog.h
+  plugin/Source/UrlImportDialog.cpp
+  plugin/Source/UrlImportDialog.h
   plugin/Source/BackendBridge.cpp
   plugin/Source/BackendBridge.h
   plugin/Source/Theme.cpp
@@ -274,6 +278,8 @@ add_executable(gss_editor_preview_diagnose
   plugin/Source/RealtimeTimeStretchAudioSource.h
   plugin/Source/SplitConfigurationDialog.cpp
   plugin/Source/SplitConfigurationDialog.h
+  plugin/Source/UrlImportDialog.cpp
+  plugin/Source/UrlImportDialog.h
   plugin/Source/BackendBridge.cpp
   plugin/Source/BackendBridge.h
   plugin/Source/Theme.cpp
@@ -330,6 +336,8 @@ add_executable(gss_ui_snapshot
   plugin/Source/RealtimeTimeStretchAudioSource.h
   plugin/Source/SplitConfigurationDialog.cpp
   plugin/Source/SplitConfigurationDialog.h
+  plugin/Source/UrlImportDialog.cpp
+  plugin/Source/UrlImportDialog.h
   plugin/Source/BackendBridge.cpp
   plugin/Source/BackendBridge.h
   plugin/Source/Theme.cpp

@@ -1,5 +1,12 @@
 # Changelog
 
+## competitive-p2-import-ui-i18n-2026-10-16
+
+- Added the in-app URL import flow: an "Import Link" button opens a styled dialog (URL + MP3/WAV/FLAC), downloads via the Python `import-url` command in a background thread, then opens the split configuration with the downloaded file prefilled.
+- Import requires ffmpeg for MP3/FLAC conversion with an actionable error (`brew install ffmpeg`); `--keep-original` downloads the source audio unchanged.
+- Completed the i18n sweep: every static UI string (panels, transport, dialogs, settings, history, MVSep states, error prefixes) now flows through the `Strings` table with Chinese translations and automatic locale detection.
+- Verified the import path end-to-end against a local HTTP server and the error path without ffmpeg.
+
 ## competitive-p1b-p2start-2026-10-16
 
 - Finished P1: metronome click track (BPM from the latest run) with one-bar count-in in the standalone transport.

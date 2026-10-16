@@ -61,12 +61,12 @@ juce::String describeWorkflow (const juce::String& processMode,
     juce::ignoreUnused (guitarSplitter);
 
     if (isMelBandRoformerWorkflow (modelPreset))
-        return "Mel Guitar + Lead/Rhythm";
+        return Strings::tr ("Mel Guitar + Lead/Rhythm");
     if (processMode == "stems-only")
-        return "6 Stems Only";
+        return Strings::tr ("6 Stems Only");
     if (processMode == "guitar-only")
-        return "Guitar Split Only";
-    return "6 Stems + Lead/Rhythm";
+        return Strings::tr ("Guitar Split Only");
+    return Strings::tr ("6 Stems + Lead/Rhythm");
 }
 
 juce::String runActionLabel (const juce::String& processMode,
@@ -76,12 +76,12 @@ juce::String runActionLabel (const juce::String& processMode,
     juce::ignoreUnused (guitarSplitter);
 
     if (isMelBandRoformerWorkflow (modelPreset))
-        return "Split With Mel Guitar";
+        return Strings::tr ("Split With Mel Guitar");
     if (processMode == "stems-only")
-        return "Split To 6 Stems";
+        return Strings::tr ("Split To 6 Stems");
     if (processMode == "guitar-only")
-        return "Split Guitar Only";
-    return "Split To 6 Stems + Lead/Rhythm";
+        return Strings::tr ("Split Guitar Only");
+    return Strings::tr ("Split To 6 Stems + Lead/Rhythm");
 }
 
 void styleVerticalScrollBar (juce::ScrollBar& scrollBar, float thumbAlpha = 0.36f)
@@ -709,7 +709,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     titleLabel.setColour (juce::Label::textColourId, Theme::text());
     addAndMakeVisible (titleLabel);
 
-    subtitleLabel.setText ("Standalone separation workstation for stem extraction and guitar-focused detail workflows", juce::dontSendNotification);
+    subtitleLabel.setText (Strings::tr ("Standalone separation workstation for stem extraction and guitar-focused detail workflows"),
+                           juce::dontSendNotification);
     styleLabel (subtitleLabel, 16.0f, Theme::textMuted());
     addAndMakeVisible (subtitleLabel);
 
@@ -745,8 +746,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     leftPanelTitleLabel.setText ("Source", juce::dontSendNotification);
     centerPanelTitleLabel.setText ("Separation Status", juce::dontSendNotification);
     rightPanelTitleLabel.setText ("Transport & Actions", juce::dontSendNotification);
-    inputPathLabel.setText ("No source file selected", juce::dontSendNotification);
-    outputPathLabel.setText ("No export folder selected", juce::dontSendNotification);
+    inputPathLabel.setText (Strings::tr ("No source file selected"), juce::dontSendNotification);
+    outputPathLabel.setText (Strings::tr ("No export folder selected"), juce::dontSendNotification);
     waveformMetaLabel.setText ("Original track preview", juce::dontSendNotification);
     waveformHintLabel.setText ("Drop audio here, click or drag to seek, and use arrow keys plus [ ] for loop control.", juce::dontSendNotification);
     stemsTitleLabel.setText (Strings::get ("stems.title", "Stems multi-track view"), juce::dontSendNotification);
@@ -808,6 +809,9 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleButton (addSongButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f), Theme::text());
     addSongButton.setButtonText (Strings::get ("button.add_song", "+ Add Song To Split"));
     addAndMakeVisible (addSongButton);
+    styleButton (importLinkButton, Theme::panelAlt(), Theme::textMuted());
+    importLinkButton.onClick = [this] { showUrlImportDialog(); };
+    addAndMakeVisible (importLinkButton);
 
     searchHeader.onSearchTextChanged = [this] (const juce::String& text)
     {
@@ -1092,7 +1096,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     runButton.onClick = [this]
     {
         if (! audioProcessor.launchCurrentJob())
-            statusLabel.setText ("Choose a source file first. The export folder will be created automatically.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Choose a source file first. The export folder will be created automatically."), juce::dontSendNotification);
     };
     cancelButton.onClick = [this] { audioProcessor.cancelCurrentJob(); };
     openOutputButton.onClick = [this]
@@ -1164,7 +1168,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         audioProcessor.setSelectedGuitarSplitter ("local");
         setWorkflowButtonState();
         runButton.setButtonText (runActionLabel ("stems-only", "local", audioProcessor.getSelectedModelPreset()));
-        statusLabel.setText ("Workflow selected: 6 stems only. No MVSep credits will be used.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Workflow selected: 6 stems only. No MVSep credits will be used."), juce::dontSendNotification);
     };
     mvsepButton.onClick = [this]
     {
@@ -1173,7 +1177,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         audioProcessor.setSelectedGuitarSplitter ("mvsep");
         setWorkflowButtonState();
         runButton.setButtonText (runActionLabel ("full", "mvsep", audioProcessor.getSelectedModelPreset()));
-        statusLabel.setText ("Workflow selected: 6 stems plus MVSep lead/rhythm split. This will use MVSep credits.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Workflow selected: 6 stems plus MVSep lead/rhythm split. This will use MVSep credits."), juce::dontSendNotification);
         refreshMvsepAccountInfo();
     };
 
@@ -1230,6 +1234,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     refreshTransposeBox();
     refreshMetronomeControls();
     refreshUi();
+    localiseStaticUi();
     lastPreviewBypassed = isStandalonePreviewBypassed();
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     realtimeStretchSource.setRate (selectedPlaybackRate);
@@ -1413,7 +1418,11 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     auto source = sourcePanelBounds.reduced (18);
     leftPanelTitleLabel.setBounds (source.removeFromTop (18));
     source.removeFromTop (8);
-    addSongButton.setBounds (source.removeFromTop (38));
+    auto addRow = source.removeFromTop (38);
+    const auto importWidth = juce::jlimit (96, 130, juce::roundToInt ((float) addRow.getWidth() * 0.30f));
+    addSongButton.setBounds (addRow.removeFromLeft (addRow.getWidth() - importWidth - 8));
+    addRow.removeFromLeft (8);
+    importLinkButton.setBounds (addRow);
     source.removeFromTop (10);
     searchHeader.setBounds (source.removeFromTop (34));
     source.removeFromTop (10);
@@ -1631,12 +1640,12 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
     lastSlowUiRefreshMs = now;
 
     const auto input = audioProcessor.getSelectedInputFile();
-    inputPathLabel.setText (input.existsAsFile() ? input.getFullPathName() : "No source file selected", juce::dontSendNotification);
+    inputPathLabel.setText (input.existsAsFile() ? input.getFullPathName() : Strings::tr ("No source file selected"), juce::dontSendNotification);
 
     const auto output = audioProcessor.getSelectedOutputDirectory();
-    outputPathLabel.setText (output.getFullPathName().isNotEmpty() ? output.getFullPathName() : "No export folder selected", juce::dontSendNotification);
+    outputPathLabel.setText (output.getFullPathName().isNotEmpty() ? output.getFullPathName() : Strings::tr ("No export folder selected"), juce::dontSendNotification);
     if (output.getFullPathName().isNotEmpty() && ! cachedStatus.running)
-        monitorLabel.setText ("Log: " + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
+        monitorLabel.setText (Strings::tr ("Log: ") + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
 
     refreshTrackLibrary();
     cachedStatus = audioProcessor.getBackendBridge().getStatus();
@@ -1721,7 +1730,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshUi()
     const auto output = audioProcessor.getSelectedOutputDirectory();
     outputPathLabel.setText (output.getFullPathName().isNotEmpty() ? output.getFullPathName() : "No export folder selected", juce::dontSendNotification);
     if (output.getFullPathName().isNotEmpty() && ! cachedStatus.running)
-        monitorLabel.setText ("Log: " + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
+        monitorLabel.setText (Strings::tr ("Log: ") + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
 
     refreshTrackLibrary();
     cachedStatus = audioProcessor.getBackendBridge().getStatus();
@@ -2006,7 +2015,7 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
 {
     if (! configuration.inputFile.existsAsFile())
     {
-        statusLabel.setText ("Choose a source file before starting a split.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Choose a source file before starting a split."), juce::dontSendNotification);
         return;
     }
 
@@ -2059,7 +2068,7 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
         pendingTrack.reset();
         delayedTrackRefreshAtMs = 0;
         refreshTrackLibrary (true);
-        statusLabel.setText ("Unable to launch split. Verify the selected file and output path.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Unable to launch split. Verify the selected file and output path."), juce::dontSendNotification);
     }
 }
 
@@ -2075,7 +2084,7 @@ void GuitarStemSplitAudioProcessorEditor::deleteTrackEntry (const juce::String& 
 
     if (inDisplay->status == "Processing" || inDisplay->status == "Finishing")
     {
-        statusLabel.setText ("Wait for the current split to finish before removing it from Track Explorer.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Wait for the current split to finish before removing it from Track Explorer."), juce::dontSendNotification);
         return;
     }
 
@@ -2091,7 +2100,7 @@ void GuitarStemSplitAudioProcessorEditor::deleteTrackEntry (const juce::String& 
 
     if (! trackDatabase.deleteTrackById (trackId))
     {
-        statusLabel.setText ("Unable to remove this track entry from the library.", juce::dontSendNotification);
+        statusLabel.setText (Strings::tr ("Unable to remove this track entry from the library."), juce::dontSendNotification);
         return;
     }
 
@@ -2111,7 +2120,7 @@ void GuitarStemSplitAudioProcessorEditor::deleteTrackEntry (const juce::String& 
     if (displayTrackItems.empty())
         clearTrackPreview();
 
-    statusLabel.setText ("Removed track entry from Track Explorer history. Exported audio files were kept.", juce::dontSendNotification);
+    statusLabel.setText (Strings::tr ("Removed track entry from Track Explorer history. Exported audio files were kept."), juce::dontSendNotification);
 }
 
 void GuitarStemSplitAudioProcessorEditor::deleteSelectedTrackEntry()
@@ -2200,19 +2209,19 @@ void GuitarStemSplitAudioProcessorEditor::refreshTabState()
     switch (activeTab)
     {
         case EditorTab::separation:
-            leftPanelTitleLabel.setText ("Track Explorer", juce::dontSendNotification);
+            leftPanelTitleLabel.setText (Strings::tr ("Track Explorer"), juce::dontSendNotification);
             centerPanelTitleLabel.setText ("Separation Status", juce::dontSendNotification);
             rightPanelTitleLabel.setText ("Transport & Actions", juce::dontSendNotification);
             break;
         case EditorTab::history:
-            leftPanelTitleLabel.setText ("History Library", juce::dontSendNotification);
-            centerPanelTitleLabel.setText ("Selected Task", juce::dontSendNotification);
-            rightPanelTitleLabel.setText ("Quick Actions", juce::dontSendNotification);
+            leftPanelTitleLabel.setText (Strings::tr ("History Library"), juce::dontSendNotification);
+            centerPanelTitleLabel.setText (Strings::tr ("Selected Task"), juce::dontSendNotification);
+            rightPanelTitleLabel.setText (Strings::tr ("Quick Actions"), juce::dontSendNotification);
             break;
         case EditorTab::settings:
-            leftPanelTitleLabel.setText ("Defaults", juce::dontSendNotification);
-            centerPanelTitleLabel.setText ("Integration", juce::dontSendNotification);
-            rightPanelTitleLabel.setText ("Monitoring", juce::dontSendNotification);
+            leftPanelTitleLabel.setText (Strings::tr ("Defaults"), juce::dontSendNotification);
+            centerPanelTitleLabel.setText (Strings::tr ("Integration"), juce::dontSendNotification);
+            rightPanelTitleLabel.setText (Strings::tr ("Monitoring"), juce::dontSendNotification);
             break;
     }
 }
@@ -2355,7 +2364,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
 
     if (input.existsAsFile())
     {
-        waveformMetaLabel.setText ("Original track | " + input.getFileName(), juce::dontSendNotification);
+        waveformMetaLabel.setText (Strings::tr ("Original track | ") + input.getFileName(), juce::dontSendNotification);
         waveformHintLabel.setText (
             dragActive ? "Release to import this file into the original-track preview."
                        : "Click or drag to seek. Arrow keys seek, [ sets loop start, ] sets loop end, and Esc clears the loop.",
@@ -2365,7 +2374,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
     else
     {
         waveformMetaLabel.setText ("Original track preview", juce::dontSendNotification);
-        waveformHintLabel.setText ("Drop audio here or use Add Song to start a new split.", juce::dontSendNotification);
+        waveformHintLabel.setText (Strings::tr ("Drop audio here or use Add Song to start a new split."), juce::dontSendNotification);
     }
 
     transportTimeLabel.setText (
@@ -2484,6 +2493,189 @@ void GuitarStemSplitAudioProcessorEditor::refreshMetronomeControls()
             : "Click track needs the song BPM from a completed run.");
 }
 
+void GuitarStemSplitAudioProcessorEditor::localiseStaticUi()
+{
+    separationTabButton.setButtonText (Strings::tr ("Separation"));
+    historyTabButton.setButtonText (Strings::tr ("History"));
+    settingsTabButton.setButtonText (Strings::tr ("Settings"));
+    addSongButton.setButtonText (Strings::tr ("+ Add Song To Split"));
+    importLinkButton.setButtonText (Strings::tr ("Import Link"));
+    chooseInputButton.setButtonText (Strings::tr ("Choose Song"));
+    chooseOutputButton.setButtonText (Strings::tr ("Export Folder"));
+    openOutputButton.setButtonText (Strings::tr ("Reveal Exports"));
+    openLogButton.setButtonText (Strings::tr ("Open Log"));
+    openHistoryOutputButton.setButtonText (Strings::tr ("History Output"));
+    openHistoryLogButton.setButtonText (Strings::tr ("History Log"));
+    openHistoryManifestButton.setButtonText (Strings::tr ("History Manifest"));
+    refreshMvsepButton.setButtonText (Strings::tr ("Refresh MVSep"));
+    audioSettingsButton.setButtonText (Strings::tr ("Audio Settings"));
+    ultraButton.setButtonText (Strings::tr ("Ultra Clean"));
+    balancedButton.setButtonText (Strings::tr ("Balanced"));
+    fasterButton.setButtonText (Strings::tr ("Faster"));
+    localButton.setButtonText (Strings::tr ("6 Stems Only"));
+    mvsepButton.setButtonText (Strings::tr ("6 Stems + Lead/Rhythm"));
+    bypassToggle.setButtonText (Strings::tr ("Audio pass-through bypass"));
+    keepIntermediateToggle.setButtonText (Strings::tr ("Keep intermediate files"));
+    writeManifestToggle.setButtonText (Strings::tr ("Write manifest.json"));
+    exportDebugToggle.setButtonText (Strings::tr ("Export debug mid/side files"));
+
+    leftPanelTitleLabel.setText (Strings::tr ("Source"), juce::dontSendNotification);
+    centerPanelTitleLabel.setText (Strings::tr ("Separation Status"), juce::dontSendNotification);
+    rightPanelTitleLabel.setText (Strings::tr ("Transport & Actions"), juce::dontSendNotification);
+    stemsHintLabel.setText (Strings::tr ("Separated stems will appear here after a successful run."), juce::dontSendNotification);
+    stepsLabel.setText (Strings::tr ("Steps will appear here during processing."), juce::dontSendNotification);
+    manifestLabel.setText (Strings::tr ("Manifest will be written after a successful run."), juce::dontSendNotification);
+    monitorLabel.setText (Strings::tr ("Stereo pass-through stays active while exporting."), juce::dontSendNotification);
+    summaryTitleLabel.setText (Strings::tr ("Live Summary"), juce::dontSendNotification);
+    errorTitleLabel.setText (Strings::tr ("Errors"), juce::dontSendNotification);
+    historyDetailLabel.setText (Strings::tr ("History details will appear here."), juce::dontSendNotification);
+    resultDetailLabel.setText (Strings::tr ("Live summary appears here while a task is running."), juce::dontSendNotification);
+    errorDetailLabel.setText (Strings::tr ("No errors."), juce::dontSendNotification);
+    waveformMetaLabel.setText (Strings::tr ("Original track preview"), juce::dontSendNotification);
+    waveformHintLabel.setText (Strings::tr ("Drop audio here, click or drag to seek, and use arrow keys plus [ ] for loop control."),
+                               juce::dontSendNotification);
+    emptyTrackStateLabel.setText (Strings::tr ("No songs processed yet. Click + to start."), juce::dontSendNotification);
+    settingsPathLabel.setText (Strings::tr ("Default export path: follows the source file folder."), juce::dontSendNotification);
+    settingsAudioLabel.setText (Strings::tr ("Audio engine: CoreAudio standalone host."), juce::dontSendNotification);
+    settingsHintLabel.setText (Strings::tr ("Settings here establish the shell for deeper token, path, and device controls in later sprints."),
+                               juce::dontSendNotification);
+    mvsepInfoLabel.setText (Strings::tr ("MVSep Credits: not loaded yet. Click Refresh MVSep."), juce::dontSendNotification);
+
+    previewPlayButton.setTooltip (Strings::tr ("Play or pause the preview (Space)"));
+    previewStopButton.setTooltip (Strings::tr ("Stop"));
+    previewLoopButton.setTooltip (Strings::tr ("Toggle loop for the selected range"));
+    previewReturnButton.setTooltip (Strings::tr ("Return to start"));
+}
+
+void GuitarStemSplitAudioProcessorEditor::showUrlImportDialog()
+{
+    if (urlImportInProgress)
+    {
+        statusLabel.setText (Strings::tr ("Import is already running."), juce::dontSendNotification);
+        return;
+    }
+
+    auto dialog = std::make_unique<UrlImportDialog>();
+    dialog->onImport = [this] (const juce::String& url, const juce::String& format)
+    {
+        startUrlImport (url, format);
+    };
+
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (dialog.release());
+    options.dialogTitle = Strings::tr ("Import from URL");
+    options.dialogBackgroundColour = Theme::panel();
+    options.escapeKeyTriggersCloseButton = true;
+    options.useNativeTitleBar = false;
+    options.resizable = false;
+    options.componentToCentreAround = this;
+    if (auto* window = options.launchAsync())
+        window->setResizeLimits (620, 300, 620, 300);
+}
+
+void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::String& url, const juce::String& format)
+{
+    if (urlImportInProgress)
+    {
+        statusLabel.setText (Strings::tr ("Import is already running."), juce::dontSendNotification);
+        return;
+    }
+
+    const auto trimmedUrl = url.trim();
+    if (trimmedUrl.isEmpty())
+        return;
+
+    urlImportInProgress = true;
+    importLinkButton.setEnabled (false);
+    statusLabel.setText (Strings::tr ("Importing audio from URL..."), juce::dontSendNotification);
+
+    const auto runtime = resolvePreviewStretchRuntime();
+    const auto outputDir = getApplicationSupportStateDirectory().getChildFile ("imports");
+    outputDir.createDirectory();
+
+    const juce::Component::SafePointer<GuitarStemSplitAudioProcessorEditor> safeThis (this);
+    const auto pythonRoot = runtime.pythonRoot;
+    const auto sitePackages = runtime.sitePackages;
+    const auto pythonExecutable = runtime.pythonExecutable;
+
+    std::thread ([safeThis, trimmedUrl, format, pythonRoot, sitePackages, pythonExecutable, outputDir]() mutable
+    {
+        juce::StringArray cmd;
+        juce::StringArray pythonPathEntries;
+        pythonPathEntries.add (pythonRoot.getFullPathName());
+        if (sitePackages.isDirectory())
+            pythonPathEntries.add (sitePackages.getFullPathName());
+
+        cmd.add ("/usr/bin/env");
+        cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+        cmd.add (pythonExecutable.getFullPathName());
+        cmd.add ("-m");
+        cmd.add ("guitar_stem_split");
+        cmd.add ("import-url");
+        cmd.add ("--url");
+        cmd.add (trimmedUrl);
+        cmd.add ("--output");
+        cmd.add (outputDir.getFullPathName());
+        cmd.add ("--format");
+        cmd.add (format);
+
+        juce::String errorText;
+        juce::String downloadedPath;
+        juce::ChildProcess process;
+
+        if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        {
+            errorText = "Unable to start the URL importer.";
+        }
+        else
+        {
+            process.waitForProcessToFinish (-1);
+            const auto output = process.readAllProcessOutput();
+            if (process.getExitCode() != 0)
+            {
+                errorText = output.isNotEmpty() ? output.trim() : "The URL importer failed.";
+            }
+            else
+            {
+                const auto jsonStart = output.indexOfChar ('{');
+                const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
+                if (auto* object = parsed.getDynamicObject())
+                    downloadedPath = object->getProperty ("file").toString();
+                if (downloadedPath.isEmpty())
+                    errorText = "The URL importer did not report an output file.";
+            }
+        }
+
+        juce::MessageManager::callAsync ([safeThis, errorText, downloadedPath]() mutable
+        {
+            if (safeThis == nullptr)
+                return;
+
+            safeThis->urlImportInProgress = false;
+            safeThis->importLinkButton.setEnabled (true);
+
+            if (errorText.isNotEmpty())
+            {
+                safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + errorText.substring (0, 240),
+                                               juce::dontSendNotification);
+                return;
+            }
+
+            const juce::File downloaded (downloadedPath);
+            if (! downloaded.existsAsFile())
+            {
+                safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + downloadedPath,
+                                               juce::dontSendNotification);
+                return;
+            }
+
+            safeThis->audioProcessor.setSelectedInputFile (downloaded);
+            safeThis->statusLabel.setText ("Imported: " + downloaded.getFileName(), juce::dontSendNotification);
+            safeThis->showSplitConfigurationDialog();
+        });
+    }).detach();
+}
+
 void GuitarStemSplitAudioProcessorEditor::startPreviewPlayback()
 {
     const auto lengthSeconds = getCurrentPreviewLengthSeconds();
@@ -2529,7 +2721,7 @@ void GuitarStemSplitAudioProcessorEditor::beginCountIn()
     metronomeSource.start();
     countInEndAtMs = juce::Time::getMillisecondCounterHiRes()
                      + juce::roundToInt (4.0 * 60.0 / activeMetronomeBpm * 1000.0);
-    transportStatusLabel.setText ("Count-in...", juce::dontSendNotification);
+    transportStatusLabel.setText (Strings::tr ("Count-in..."), juce::dontSendNotification);
     refreshTransportButtons();
     refreshPreviewState();
 }
@@ -2978,7 +3170,7 @@ void GuitarStemSplitAudioProcessorEditor::importAudioFile (const juce::File& fil
     stemTrackStates.clear();
     refreshStemSelectionVisuals();
     stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
-    statusLabel.setText ("Source ready. Original waveform prepared for preview and seeking.", juce::dontSendNotification);
+    statusLabel.setText (Strings::tr ("Source ready. Original waveform prepared for preview and seeking."), juce::dontSendNotification);
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     refreshPreviewState();
 }
@@ -3163,7 +3355,7 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
                             return;
                         safeThis->previewStretchBusy = false;
                         safeThis->requestedPlaybackRate = safeThis->selectedPlaybackRate;
-                        safeThis->transportStatusLabel.setText ("Stretch render failed: " + errorText, juce::dontSendNotification);
+                        safeThis->transportStatusLabel.setText (Strings::tr ("Stretch render failed: ") + errorText, juce::dontSendNotification);
                         safeThis->refreshTransportButtons();
                         safeThis->refreshSpeedButtons();
                         safeThis->refreshTransposeBox();
@@ -3183,7 +3375,7 @@ void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (doub
                                 return;
                             safeThis->previewStretchBusy = false;
                             safeThis->requestedPlaybackRate = safeThis->selectedPlaybackRate;
-                            safeThis->transportStatusLabel.setText ("Stretch render failed: " + errorText, juce::dontSendNotification);
+                            safeThis->transportStatusLabel.setText (Strings::tr ("Stretch render failed: ") + errorText, juce::dontSendNotification);
                             safeThis->refreshTransportButtons();
                             safeThis->refreshSpeedButtons();
                             safeThis->refreshTransposeBox();
@@ -3494,7 +3686,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshSettingsSummary()
     const auto outputText = currentOutput != juce::File() && currentOutput.getFullPathName().isNotEmpty()
                               ? currentOutput.getFullPathName()
                               : "Same folder as the imported source file";
-    settingsPathLabel.setText ("Default export path: " + outputText, juce::dontSendNotification);
+    settingsPathLabel.setText (Strings::tr ("Default export path: ") + outputText, juce::dontSendNotification);
 
     juce::String audioDeviceText = "Audio engine: CoreAudio standalone host";
 #if JucePlugin_Build_Standalone
@@ -3615,7 +3807,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshHistory (bool force)
     {
         historyEntries.clear();
         historyBox.clear (juce::dontSendNotification);
-        historyDetailLabel.setText ("No task history yet.", juce::dontSendNotification);
+        historyDetailLabel.setText (Strings::tr ("No task history yet."), juce::dontSendNotification);
         return;
     }
 
@@ -3631,14 +3823,14 @@ void GuitarStemSplitAudioProcessorEditor::refreshHistory (bool force)
     const auto parsed = juce::JSON::parse (file.loadFileAsString());
     if (! parsed.isArray())
     {
-        historyDetailLabel.setText ("Task history file is invalid.", juce::dontSendNotification);
+        historyDetailLabel.setText (Strings::tr ("Task history file is invalid."), juce::dontSendNotification);
         return;
     }
 
     const auto* array = parsed.getArray();
     if (array == nullptr || array->isEmpty())
     {
-        historyDetailLabel.setText ("No task history yet.", juce::dontSendNotification);
+        historyDetailLabel.setText (Strings::tr ("No task history yet."), juce::dontSendNotification);
         return;
     }
 
@@ -3667,7 +3859,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshHistory (bool force)
 
 void GuitarStemSplitAudioProcessorEditor::refreshMvsepAccountInfo()
 {
-    mvsepInfoLabel.setText ("MVSep: checking account status...", juce::dontSendNotification);
+    mvsepInfoLabel.setText (Strings::tr ("MVSep: checking account status..."), juce::dontSendNotification);
     const juce::Component::SafePointer<GuitarStemSplitAudioProcessorEditor> safeThis (this);
 
     std::thread (
@@ -3695,7 +3887,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshMvsepAccountInfo()
                 juce::MessageManager::callAsync ([safeThis]()
                 {
                     if (safeThis != nullptr)
-                        safeThis->mvsepInfoLabel.setText ("MVSep: unable to start account check.", juce::dontSendNotification);
+                        safeThis->mvsepInfoLabel.setText (Strings::tr ("MVSep: unable to start account check."), juce::dontSendNotification);
                 });
                 return;
             }
@@ -3710,7 +3902,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshMvsepAccountInfo()
                     auto* object = parsed.getDynamicObject();
                     if (object == nullptr)
                     {
-                        safeThis->mvsepInfoLabel.setText ("MVSep: account info unavailable.", juce::dontSendNotification);
+                        safeThis->mvsepInfoLabel.setText (Strings::tr ("MVSep: account info unavailable."), juce::dontSendNotification);
                         return;
                     }
 
@@ -3750,7 +3942,7 @@ void GuitarStemSplitAudioProcessorEditor::updateHistoryDetail()
     auto* object = historyEntries.getReference (selected).getDynamicObject();
     if (object == nullptr)
     {
-        historyDetailLabel.setText ("History details unavailable.", juce::dontSendNotification);
+        historyDetailLabel.setText (Strings::tr ("History details unavailable."), juce::dontSendNotification);
         return;
     }
 
@@ -3944,7 +4136,7 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
     }
 
     if (status.manifestFile.existsAsFile())
-        manifestLabel.setText ("Manifest: " + status.manifestFile.getFullPathName(), juce::dontSendNotification);
+        manifestLabel.setText (Strings::tr ("Manifest: ") + status.manifestFile.getFullPathName(), juce::dontSendNotification);
     else
         manifestLabel.setText (
             "Preset: " + audioProcessor.getSelectedPreset()
@@ -3954,7 +4146,7 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
         );
 
     if (status.logFile != juce::File())
-        monitorLabel.setText ("Log: " + status.logFile.getFullPathName(), juce::dontSendNotification);
+        monitorLabel.setText (Strings::tr ("Log: ") + status.logFile.getFullPathName(), juce::dontSendNotification);
 
     if (status.finished && ! status.failed)
     {
@@ -3975,7 +4167,7 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
         else if (status.phase == "finalize")
             category = "export";
 
-        resultDetailLabel.setText ("Task failed before full output was produced.", juce::dontSendNotification);
+        resultDetailLabel.setText (Strings::tr ("Task failed before full output was produced."), juce::dontSendNotification);
         errorDetailLabel.setText (
             "category=" + category + " | " + status.error,
             juce::dontSendNotification

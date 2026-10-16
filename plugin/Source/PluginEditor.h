@@ -15,6 +15,7 @@
 #include "StemLaneView.h"
 #include "Theme.h"
 #include "TrackDatabase.h"
+#include "UrlImportDialog.h"
 #include "WaveformOverview.h"
 
 #include <BinaryData.h>
@@ -184,6 +185,9 @@ private:
     void refreshSpeedButtons();
     void refreshTransposeBox();
     void refreshMetronomeControls();
+    void localiseStaticUi();
+    void showUrlImportDialog();
+    void startUrlImport (const juce::String& url, const juce::String& format);
     void startPreviewPlayback();
     void beginCountIn();
     void finishCountInAndPlay();
@@ -275,6 +279,7 @@ private:
     juce::TextButton historyTabButton { "History" };
     juce::TextButton settingsTabButton { "Settings" };
     juce::TextButton addSongButton { "+ Add Song To Split" };
+    juce::TextButton importLinkButton { "Import Link" };
     juce::TextButton chooseInputButton { "Choose Song" };
     juce::TextButton chooseOutputButton { "Export Folder" };
     juce::TextButton runButton { "Split To 6 Stems + Lead/Rhythm" };
@@ -377,6 +382,7 @@ private:
     bool countInPending = false;
     bool workspaceDirty = false;
     juce::uint32 lastWorkspaceSaveAtMs = 0;
+    bool urlImportInProgress = false;
     double selectedPlaybackRate = 1.0;
     double requestedPlaybackRate = 1.0;
     int selectedTransposeSemiTones = 0;

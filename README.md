@@ -239,6 +239,9 @@ guitar-stem-split import-url --url "https://..." --output /absolute/path/folder
 ```
 
 Only import content you have the rights to process. Downloads are single-track, audio-only.
+MP3/WAV/FLAC conversion requires `ffmpeg` (`brew install ffmpeg`); `--keep-original`
+downloads the source stream unchanged. The standalone app exposes the same flow through
+the **Import Link** button in the source panel.
 
 ### Plugin formats and language
 

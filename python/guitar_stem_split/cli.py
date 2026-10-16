@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import traceback
 from pathlib import Path
 
@@ -167,6 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
     import_url.add_argument("--url", required=True)
     import_url.add_argument("--output", required=True, type=Path)
     import_url.add_argument("--format", default="mp3", choices=["mp3", "wav", "flac"])
+    import_url.add_argument(
+        "--keep-original",
+        action="store_true",
+        help="Download the source audio without ffmpeg conversion (no ffmpeg required).",
+    )
 
     return parser
 
@@ -390,7 +396,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "import-url":
         from .import_url import download_audio_from_url
 
-        downloaded = download_audio_from_url(args.url, args.output.resolve(), audio_format=args.format)
+        try:
+            downloaded = download_audio_from_url(
+                args.url,
+                args.output.resolve(),
+                audio_format=args.format,
+                convert=not args.keep_original,
+            )
+        except RuntimeError as exc:
+            print(f"Import failed: {exc}", file=sys.stderr)
+            return 2
         print(json.dumps({"file": downloaded.as_posix()}, indent=2))
         return 0
 
