@@ -5,18 +5,26 @@ import time
 from pathlib import Path
 
 import torch
-from ..audio_io import save_audio
+from ..audio_io import load_audio, save_audio
 from ..config import AppConfig, RuntimeOptions
 from ..devices import resolve_device
+from ..model_pool import ModelPool
 from ..status import StatusReporter
 from .stem_separator import StemSeparationResult, requires_lossless_processing_stems
 
 
 class DemucsStage:
-    def __init__(self, config: AppConfig, runtime: RuntimeOptions, reporter: StatusReporter) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        runtime: RuntimeOptions,
+        reporter: StatusReporter,
+        model_pool: ModelPool | None = None,
+    ) -> None:
         self.config = config
         self.runtime = runtime
         self.reporter = reporter
+        self.model_pool = model_pool
 
     def _resolve_device(self) -> str:
         return resolve_device(self.runtime.device)
@@ -39,8 +47,6 @@ class DemucsStage:
             segment_seconds = min(segment_seconds, 7.0)
 
         from demucs.apply import apply_model, tensor_chunk
-        from demucs.pretrained import get_model
-        from demucs.separate import load_track
 
         self.reporter.write(
             phase="stage-1",
@@ -48,11 +54,19 @@ class DemucsStage:
             progress=0.10,
         )
 
-        model = get_model(self.config.model.demucs_model_name)
-        mix_audio = load_track(input_file, model.audio_channels, model.samplerate)
+        if self.model_pool is not None:
+            model = self.model_pool.get_demucs_model(self.config.model.demucs_model_name)
+        else:
+            from demucs.pretrained import get_model
+
+            model = get_model(self.config.model.demucs_model_name)
+        # demucs 4.1 removed the standalone load_track helper; load through our own
+        # loader (torchaudio/soundfile) so both 4.0.x and 4.1.x runtimes behave the same.
+        mix_audio, sr = load_audio(input_file, int(model.samplerate))
+        if mix_audio.size(0) > int(model.audio_channels):
+            mix_audio = mix_audio[: int(model.audio_channels)]
         mix_audio = mix_audio.unsqueeze(0)
         num_frames = mix_audio.shape[-1]
-        sr = model.samplerate
 
         model_segment = getattr(model, "segment", None)
         if model_segment is not None:

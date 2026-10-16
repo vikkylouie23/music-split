@@ -10,6 +10,7 @@ import torch.nn.functional as F
 
 from ..audio_io import load_audio, save_audio
 from ..config import AppConfig
+from ..model_integrity import verify_or_raise
 from ..one_click import OneClickPreset
 from ..status import StatusReporter
 
@@ -141,6 +142,7 @@ class BandSplitSeparator:
     def _load_checkpoint_if_available(self, checkpoint_path: Path) -> None:
         if not checkpoint_path.exists():
             return
+        verify_or_raise(checkpoint_path, what="BandSplitRNN checkpoint")
         state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         if isinstance(state, dict) and "state_dict" in state:
             state = state["state_dict"]

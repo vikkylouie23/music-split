@@ -10,3 +10,13 @@ tqdm>=4.66.0
 PyYAML>=6.0.1
 requests>=2.32.0
 urllib3<2
+
+# Music-Source-Separation-Training (third_party) inference deps for the
+# becruily mel_band_roformer guitar path. Only the inference subset is needed;
+# the full MSST requirements.txt is much heavier.
+omegaconf==2.2.3
+ml_collections>=1.1.0
+loralib>=0.1.2
+beartype==0.14.1
+rotary_embedding_torch>=0.3.5
+einops>=0.8.1

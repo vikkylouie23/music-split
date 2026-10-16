@@ -58,6 +58,7 @@ class RuntimeOptions:
     one_click_preset: str = "ultra-clean"
     export_mid_side_debug: bool = False
     guitar_splitter: Literal["auto", "local", "mvsep"] = "local"
+    guitar_stem_model: Literal["demucs", "becruily"] = "demucs"
     process_mode: Literal["full", "stems-only", "guitar-only"] = "stems-only"
     keep_intermediate: bool = False
     write_manifest: bool = True

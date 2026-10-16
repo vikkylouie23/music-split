@@ -1,5 +1,13 @@
 # Changelog
 
+## competitive-p0-2026-10-16
+
+- Added model integrity layer: `models/model_checksums.json` + `models/MODEL_LICENSES.md`, SHA-256 verification in `scripts/bootstrap_models.py` (pinned becruily commit) and before `BSRoformerStage` / `BandSplitSeparator` load.
+- Added `--guitar-stem-model becruily` so the full pipeline can re-extract the guitar lane from the source mix with the becruily Mel-Band RoFormer instead of the Demucs guitar stem.
+- Added guitar-extraction benchmark harness (`scripts/benchmark_guitar.py`, `BENCHMARK.md`) comparing `htdemucs` / `becruily` / `bandsplit-local` strategies with vocal-bleed, quiet-passage, stereo-width and spectral proxy metrics.
+- Added persistent separation daemon (`guitar-stem-split serve`) with a shared `ModelPool` that reuses loaded Demucs and BandSplitRNN weights across jobs (StemDeck-style worker win).
+- Hardened `load_audio` with a soundfile fallback for torchaudio 2.7+ runtimes that lack torchcodec.
+
 ## standalone-realtime-speed-2026-03-25
 
 - Added DAW-style waveform preview workflow in the standalone app, including original-track preview, loop playback, and stem lane monitoring.

@@ -3,16 +3,20 @@ from __future__ import annotations
 import argparse
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 
 
 MSS_REPO_URL = "https://github.com/ZFTurbo/Music-Source-Separation-Training.git"
+MEL_BAND_ROFORMER_GUITAR_PINNED_COMMIT = "6409e7f88754b07ef7ca3bd1b76a15f010f1672a"
 MEL_BAND_ROFORMER_GUITAR_CHECKPOINT_URL = (
-    "https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/main/becruily_guitar.ckpt"
+    f"https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/"
+    f"{MEL_BAND_ROFORMER_GUITAR_PINNED_COMMIT}/becruily_guitar.ckpt"
 )
 MEL_BAND_ROFORMER_GUITAR_CONFIG_URL = (
-    "https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/main/config_guitar_becruily.yaml"
+    f"https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/"
+    f"{MEL_BAND_ROFORMER_GUITAR_PINNED_COMMIT}/config_guitar_becruily.yaml"
 )
 
 
@@ -36,10 +40,27 @@ def download_file(url: str, target: Path, *, force_download: bool) -> None:
         print(f"Using existing file {target}")
         return
 
+    print(f"Downloading {url}")
     target.parent.mkdir(parents=True, exist_ok=True)
     with urlopen(url, timeout=300) as response, target.open("wb") as handle:
         shutil.copyfileobj(response, handle)
     print(f"Downloaded {target.name} into {target.parent}")
+
+
+def verify_downloads(paths: list[Path], *, skip_verify: bool) -> bool:
+    if skip_verify:
+        print("SHA-256 verification skipped (--skip-verify).")
+        return True
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+    from guitar_stem_split.model_integrity import verify_file_sha256  # noqa: PLC0415
+
+    ok = True
+    for path in paths:
+        verified, detail = verify_file_sha256(path)
+        print(f"  {path}: {detail}")
+        ok = ok and verified
+    return ok
 
 
 def main() -> int:
@@ -60,6 +81,11 @@ def main() -> int:
         "--force-download",
         action="store_true",
         help="Re-download model files even when they already exist locally.",
+    )
+    parser.add_argument(
+        "--skip-verify",
+        action="store_true",
+        help="Skip SHA-256 verification of downloaded model files.",
     )
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
@@ -83,17 +109,29 @@ def main() -> int:
     if args.clone_mss_repo or args.mel_band_roformer_guitar:
         ensure_mss_repo(repo_root)
 
+    mel_band_roformer_files = [
+        mel_band_roformer_guitar_target / "config_guitar_becruily.yaml",
+        mel_band_roformer_guitar_target / "becruily_guitar.ckpt",
+    ]
+
     if args.mel_band_roformer_guitar:
         download_file(
             MEL_BAND_ROFORMER_GUITAR_CONFIG_URL,
-            mel_band_roformer_guitar_target / "config_guitar_becruily.yaml",
+            mel_band_roformer_files[0],
             force_download=args.force_download,
         )
         download_file(
             MEL_BAND_ROFORMER_GUITAR_CHECKPOINT_URL,
-            mel_band_roformer_guitar_target / "becruily_guitar.ckpt",
+            mel_band_roformer_files[1],
             force_download=args.force_download,
         )
+
+    if not verify_downloads(mel_band_roformer_files, skip_verify=args.skip_verify):
+        print(
+            "Model files failed SHA-256 verification. Delete the offending files and re-run, "
+            "or re-download with --force-download."
+        )
+        return 1
 
     print("Model bootstrap complete.")
     return 0

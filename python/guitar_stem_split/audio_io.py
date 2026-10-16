@@ -20,13 +20,19 @@ def _ensure_stereo(audio: torch.Tensor) -> torch.Tensor:
 
 
 def load_audio(path: Path, target_sr: int | None = None) -> tuple[torch.Tensor, int]:
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=r"In 2\.9, this function's implementation will be changed to use torchaudio\.load_with_torchcodec` under the hood\..*",
-            category=UserWarning,
-        )
-        waveform, sample_rate = torchaudio.load(path.as_posix())
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=r"In 2\.9, this function's implementation will be changed to use torchaudio\.load_with_torchcodec` under the hood\..*",
+                category=UserWarning,
+            )
+            waveform, sample_rate = torchaudio.load(path.as_posix())
+    except Exception:
+        # torchaudio >= 2.7 defaults to the torchcodec backend; when it is not installed
+        # (our runtime pins torch 2.14 without torchcodec), fall back to soundfile.
+        samples, sample_rate = sf.read(path.as_posix(), always_2d=True, dtype="float32")
+        waveform = torch.from_numpy(samples).transpose(0, 1)
     waveform = _ensure_stereo(waveform).float()
 
     if target_sr is not None and sample_rate != target_sr:

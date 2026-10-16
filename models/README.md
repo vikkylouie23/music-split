@@ -29,3 +29,8 @@ models/
 - `bandsplit_lead_rhythm.ckpt` is intentionally a local-file contract. If it is missing, the backend falls back to a deterministic spectral/transient mask splitter for development.
 - The MVSep API path does not require a local checkpoint, but it does require a valid API token.
 - Runtime can stay fully local, or use the MVSep API path when you supply an API token.
+
+## Integrity & licenses
+
+- `model_checksums.json` pins SHA-256 digests for every weight file that ships with or is downloaded by this project. `scripts/bootstrap_models.py` verifies downloads against it, and `BSRoformerStage` / `BandSplitSeparator` re-verify before loading.
+- `MODEL_LICENSES.md` records the license status of each model. In particular the becruily guitar checkpoint has no formal license file (author states non-commercial use), so it must not become the default shipping model for a commercial product.

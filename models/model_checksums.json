@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "updated": "2026-10-16",
+  "files": {
+    "models/demucs/torch-cache/hub/checkpoints/5c90dfd2-34c22ccb.th": {
+      "sha256": "34c22ccb381c6f9fdbf324f04e1e2fe21aaaf293f5ded163a162697ff9a02ddd",
+      "source": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th",
+      "license_note": "demucs code MIT; weights not explicitly licensed upstream (see models/MODEL_LICENSES.md)"
+    },
+    "models/mel_band_roformer_guitar/becruily_guitar.ckpt": {
+      "sha256": "83472bbf125774af5282d2e0b86df89eaf2dd45e8a4ec8d68e820ebf3e42a83c",
+      "source": "https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/6409e7f88754b07ef7ca3bd1b76a15f010f1672a/becruily_guitar.ckpt",
+      "license_note": "no formal license; author states non-commercial use only (see models/MODEL_LICENSES.md)"
+    },
+    "models/mel_band_roformer_guitar/config_guitar_becruily.yaml": {
+      "sha256": "b681c3f886251b04b666b3f06e87ce65d7ec610e40b5d75915c01782e5444b0e",
+      "source": "https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/6409e7f88754b07ef7ca3bd1b76a15f010f1672a/config_guitar_becruily.yaml",
+      "license_note": "see models/MODEL_LICENSES.md"
+    }
+  }
+}

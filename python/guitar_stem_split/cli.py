@@ -101,6 +101,16 @@ def build_parser() -> argparse.ArgumentParser:
     separate.add_argument("--bs-roformer-tta", action="store_true")
     separate.add_argument("--bandsplit-checkpoint", type=Path)
     separate.add_argument("--guitar-splitter", default=DEFAULT_GUITAR_SPLITTER, choices=["auto", "local", "mvsep"])
+    separate.add_argument(
+        "--guitar-stem-model",
+        default="demucs",
+        choices=["demucs", "becruily"],
+        help=(
+            "Which model produces the guitar lane when Demucs runs: 'demucs' uses the "
+            "htdemucs_6s guitar stem; 'becruily' re-extracts guitar from the source mix with "
+            "the becruily Mel-Band RoFormer (non-commercial license, see models/MODEL_LICENSES.md)."
+        ),
+    )
     separate.add_argument("--process-mode", default=DEFAULT_PROCESS_MODE, choices=["full", "stems-only", "guitar-only"])
     separate.add_argument("--keep-intermediate", action="store_true")
     separate.add_argument("--no-manifest", action="store_true")
@@ -112,6 +122,18 @@ def build_parser() -> argparse.ArgumentParser:
     mvsep_user = subparsers.add_parser("mvsep-user", help="Fetch MVSep account information.")
     mvsep_user.add_argument("--mvsep-api-token")
     mvsep_user.add_argument("--mvsep-token-file", type=Path)
+
+    serve = subparsers.add_parser(
+        "serve",
+        help="Run a persistent separation daemon that reuses loaded models across jobs.",
+    )
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8331)
+    serve.add_argument(
+        "--jobs-dir",
+        type=Path,
+        default=Path.home() / ".guitar_stem_split" / "daemon-jobs",
+    )
 
     return parser
 
@@ -202,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
                 one_click_preset=args.preset,
                 export_mid_side_debug=args.export_mid_side_debug,
                 guitar_splitter=resolved_guitar_splitter,
+                guitar_stem_model=args.guitar_stem_model,
                 process_mode=resolved_process_mode,
                 keep_intermediate=args.keep_intermediate,
                 write_manifest=not args.no_manifest,
@@ -265,6 +288,13 @@ def main(argv: list[str] | None = None) -> int:
             config.model.mvsep_api_token = args.mvsep_api_token
         payload = fetch_mvsep_user_info(config)
         print(json.dumps(payload, ensure_ascii=False))
+        return 0
+
+    if args.command == "serve":
+        from .worker import serve_forever
+
+        print(f"Separation daemon listening on http://{args.host}:{args.port} (jobs dir: {args.jobs_dir})")
+        serve_forever(args.host, args.port, args.jobs_dir)
         return 0
 
     parser.print_help()

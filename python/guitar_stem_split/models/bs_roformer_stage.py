@@ -11,6 +11,7 @@ from ..audio_io import load_audio, save_audio
 from ..config import AppConfig, RuntimeOptions
 from ..devices import resolve_device
 from ..logger import SessionLogger
+from ..model_integrity import verify_or_raise
 from ..status import StatusReporter
 from .stem_separator import StemSeparationResult, requires_lossless_processing_stems
 
@@ -56,6 +57,9 @@ class BSRoformerStage:
                 "BS-RoFormer backend selected but the official inference repo was not found. "
                 f"Expected inference.py at {inference_script}."
             )
+
+        verify_or_raise(checkpoint, what="BS-RoFormer checkpoint")
+        verify_or_raise(config_path, what="BS-RoFormer config")
 
         return checkpoint, config_path, repo_dir
 

@@ -16,7 +16,8 @@ from .devices import resolve_device
 from .history import history_file
 from .logger import SessionLogger
 from .mid_side import encode_mid_side, stereo_width
-from .models import BandSplitSeparator, MvsepLeadRhythmClient, create_stem_separator
+from .model_pool import ModelPool
+from .models import BandSplitSeparator, BSRoformerStage, MvsepLeadRhythmClient, create_stem_separator
 from .one_click import resolve_preset
 from .status import StatusReporter
 
@@ -88,6 +89,67 @@ def resolve_local_guitar_source(
     raise RuntimeError("Local guitar split requires a guitar stem, but none was produced.")
 
 
+def replace_guitar_stem_with_becruily(
+    input_file: Path,
+    stems_dir: Path,
+    stems: dict[str, Path],
+    processing_stems: dict[str, Path],
+    *,
+    config: AppConfig,
+    runtime: RuntimeOptions,
+    reporter: StatusReporter,
+) -> dict[str, Path]:
+    """Re-extract the guitar lane from the source mix with the becruily RoFormer.
+
+    The becruily checkpoint targets a single `guitar` instrument, so the stage is run in
+    guitar-only mode against the original input. Returns the guitar detail paths keyed as
+    {"guitar": path} for downstream processing, while `stems` and `processing_stems` keep
+    their non-guitar entries.
+    """
+    if runtime.process_mode not in {"full", "stems-only"}:
+        return {}
+    if "guitar" not in stems:
+        return {}
+
+    reporter.write(
+        phase="stage-1",
+        message="Stage 2/4: Re-extracting guitar lane with becruily Mel-Band RoFormer",
+        progress=0.10,
+    )
+    stage = create_becruily_guitar_stage(config, runtime, reporter)
+    result = stage.separate(input_file, stems_dir / "_becruily_guitar")
+    guitar_file = result.exported_files.get("guitar")
+    if guitar_file is None:
+        return {}
+
+    stems["guitar"] = guitar_file
+    processing_stems["guitar"] = result.processing_files.get("guitar", guitar_file)
+    return {"guitar": guitar_file}
+
+
+def create_becruily_guitar_stage(
+    config: AppConfig, runtime: RuntimeOptions, reporter: StatusReporter
+) -> BSRoformerStage:
+    """Build the BSRoformerStage wired to the pinned becruily guitar checkpoint.
+
+    The becruily config targets a single `guitar` instrument, so callers must run it with
+    process_mode="guitar-only" (see replace_guitar_stem_with_becruily and benchmark.py).
+    """
+    from dataclasses import replace
+
+    becruily_config = AppConfig()
+    becruily_config.stems = ("guitar",)
+    becruily_config.model = replace(
+        config.model,
+        stem_separator_backend="bs-roformer",
+        bs_roformer_model_type="mel_band_roformer",
+        bs_roformer_config_path=config.model.mel_band_roformer_guitar_config_path,
+        bs_roformer_checkpoint=config.model.mel_band_roformer_guitar_checkpoint,
+    )
+    becruily_runtime = replace(runtime, process_mode="guitar-only")
+    return BSRoformerStage(becruily_config, becruily_runtime, reporter)
+
+
 def run_pipeline(
     input_file: Path,
     output_dir: Path,
@@ -97,6 +159,7 @@ def run_pipeline(
     status_file: Path | None = None,
     manifest_file: Path | None = None,
     log_file: Path | None = None,
+    model_pool: ModelPool | None = None,
 ) -> dict[str, str]:
     config = config or AppConfig()
     runtime = runtime or RuntimeOptions()
@@ -116,7 +179,7 @@ def run_pipeline(
     config.model.demucs_overlap = preset.demucs_overlap
     config.model.demucs_segment_seconds = preset.demucs_segment_seconds
 
-    device = resolve_device(runtime)
+    device = resolve_device(runtime.device)
 
     reporter.write(
         phase="prepare",
@@ -126,12 +189,18 @@ def run_pipeline(
 
     stems: dict[str, Path] = {}
     processing_stems: dict[str, Path] = {}
+    becruily_guitar_files: dict[str, Path] = {}
     guitar_detail_metadata: dict[str, object] = {"provider": "local-bandsplit", "applied": False}
     guitar_detail: dict[str, Path] = {}
 
     def run_local_guitar_split(reason: str) -> None:
         nonlocal guitar_detail, guitar_detail_metadata
-        band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
+        if model_pool is not None:
+            band_separator = model_pool.get_bandsplit_separator(
+                config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps
+            )
+        else:
+            band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
         guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
         guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
         guitar_detail_metadata = {"provider": "local-bandsplit", "applied": True, "reason": reason}
@@ -142,11 +211,26 @@ def run_pipeline(
 
     demucs_output_dir = output_dir / "stems"
     if should_run_demucs:
-        stem_separator = create_stem_separator(config, runtime, reporter)
+        stem_separator = create_stem_separator(config, runtime, reporter, model_pool=model_pool)
         separation_result = stem_separator.separate(input_file, demucs_output_dir)
         stems = separation_result.exported_files
         processing_stems = separation_result.processing_files
         logger.log(f"Stage 1 complete. Stems: {', '.join(sorted(stems.keys()))}")
+
+        if runtime.guitar_stem_model == "becruily":
+            becruily_guitar_files = replace_guitar_stem_with_becruily(
+                input_file,
+                demucs_output_dir,
+                stems,
+                processing_stems,
+                config=config,
+                runtime=runtime,
+                reporter=reporter,
+            )
+            if becruily_guitar_files:
+                logger.log("Guitar lane replaced with becruily Mel-Band RoFormer output.")
+            else:
+                logger.log("becruily guitar replacement produced no guitar stem; kept the Demucs stem.")
 
     if runtime.process_mode != "stems-only":
         if runtime.guitar_splitter != "local":
@@ -200,6 +284,8 @@ def run_pipeline(
         "track_metadata": track_metadata,
         "stems": exported_stems,
         "guitar_detail": {name: path.as_posix() for name, path in guitar_detail.items()},
+        "guitar_stem_model": runtime.guitar_stem_model,
+        "becruily_guitar_files": {name: path.as_posix() for name, path in becruily_guitar_files.items()},
         "metrics": {
             "guitar_stereo_width": stereo_width(load_audio(processing_stems.get("guitar", stems["guitar"]), config.model.sample_rate)[0])
             if "guitar" in stems

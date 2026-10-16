@@ -161,6 +161,40 @@ This preset resolves to:
 - `--process-mode guitar-only`
 - `--guitar-splitter local`
 
+The becruily model can also replace only the guitar lane inside a normal 6-stem run:
+
+```bash
+guitar-stem-split separate \
+  --input /absolute/path/song.mp3 \
+  --output /absolute/path/output \
+  --guitar-stem-model becruily
+```
+
+Note the becruily checkpoint is non-commercial; see `models/MODEL_LICENSES.md`.
+
+### Guitar extraction benchmark
+
+Compare guitar-stem strategies (Demucs vs becruily vs local BandSplit lead/rhythm) with
+reproducible proxy metrics:
+
+```bash
+runtime/bin/python scripts/benchmark_guitar.py --tracks /path/to/songs --output benchmark_results
+```
+
+Methodology, caveats, and the CI synthetic-track mode are in `BENCHMARK.md`.
+
+### Persistent separation daemon
+
+Run a local daemon that keeps Demucs and BandSplitRNN weights loaded across jobs:
+
+```bash
+guitar-stem-split serve --host 127.0.0.1 --port 8331
+curl -X POST http://127.0.0.1:8331/jobs -H 'Content-Type: application/json' \
+  -d '{"input": "/absolute/path/song.mp3", "output": "/absolute/path/output", "device": "auto"}'
+```
+
+Model downloads and weight files are SHA-256 verified via `models/model_checksums.json`.
+
 ## Tests
 
 Run the lightweight Python regression suite with the bundled runtime:
