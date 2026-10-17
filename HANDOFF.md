@@ -11,7 +11,7 @@
 - **质量基准**：`scripts/benchmark_guitar.py` 对比 `htdemucs` / `becruily` / `bandsplit-local`，输出人声串入、安静段保留、能量比、立体声宽度、频谱等代理指标；方法学见 `BENCHMARK.md`。
 - **becruily 吉他模型**：`--guitar-stem-model becruily` 可在完整 6 轨流程里用 Mel-Band RoFormer 重提吉他轨（`python/guitar_stem_split/pipeline.py`）。
 - **模型完整性**：固定 commit `6409e7f8…`，`models/model_checksums.json` + SHA-256 校验（bootstrap 下载后、BS-RoFormer/BandSplit 加载前）；许可见 `models/MODEL_LICENSES.md`。
-- **持久化 worker**：`guitar-stem-split serve`（FastAPI 之外的轻量 HTTP 守护进程）+ `ModelPool`，连续任务只加载一次权重。
+- **持久化 worker（已接入 app）**：`guitar-stem-split serve` + `ModelPool`；`BackendBridge` 自动起 daemon、HTTP 提交/轮询任务、协作取消（`POST /jobs/<id>/cancel` → `<job>.status.json.cancel` 标记 → pipeline 检查点 `raise_if_cancelled`）。任何 daemon 失败自动回退逐任务进程；`GSS_DISABLE_DAEMON=1` 强制旧路径，`GSS_DAEMON_PORT` 覆盖默认 8331；app 退出时终止 daemon。
 
 ### P1 练习工作流
 
@@ -35,8 +35,8 @@
 ## 二、剩余工作（建议按此顺序）
 
 1. **VST3/AU 发布**（用户明确暂缓）：签名、公证、Logic/Ableton 宿主内冒烟。
-2. **daemon 接线**：`serve` 已可用，但 JUCE 端 `BackendBridge` 仍是每个任务起新进程；接入后才能真正消除跨任务权重加载。
-3. **默认窗口高度下的右栏布局**：1440x900 下 transport 卡片之下，「打开导出目录/打开日志」按钮行贴近编辑器底边（历史遗留；transport 卡片本身已修复，四行内容全部在卡内）。若要彻底解决，需压缩 progress 卡或提高默认窗口高度（当前 resize 范围 1120x700–1920x1200）。
+2. **默认窗口高度下的右栏布局**：1440x900 下 transport 卡片之下，「打开导出目录/打开日志」按钮行贴近编辑器底边（历史遗留；transport 卡片本身已修复，四行内容全部在卡内）。若要彻底解决，需压缩 progress 卡或提高默认窗口高度（当前 resize 范围 1120x700–1920x1200）。
+3. **daemon 实测调优**：接线已完成并冒烟通过，但尚未在 app 里跑完整个真模型分离任务做计时对比；建议第一次实跑时观察 session log（`Daemon job ... submitted` / 每任务耗时应显著低于冷启动）。
 4. **运营**：有正式发布节奏后补 Release Note 点名致谢、社区渠道。
 5. **可选打磨**：BPM tap 按钮、拍格吸附到循环点、拍组预设下拉（3+2+2 / 2+2+3 / 3+3 等常见奇拍）。
 
@@ -45,7 +45,8 @@
 Python：
 
 - `python/guitar_stem_split/benchmark.py` / `scripts/benchmark_guitar.py`：三策略基准
-- `python/guitar_stem_split/model_integrity.py` / `model_pool.py` / `worker.py`：校验、模型池、daemon
+- `python/guitar_stem_split/model_integrity.py` / `model_pool.py` / `worker.py`：校验、模型池、daemon（含 cancel 端点与 model_preset 载荷解析）
+- `python/guitar_stem_split/status.py`：`PipelineCancelledError` + `raise_if_cancelled`（协作取消标记）
 - `python/guitar_stem_split/practice_package.py` / `lr_split.py`：练习包、L/R 拆分
 - `python/guitar_stem_split/import_url.py` / `search_urls.py`：下载、短链、歌单展开（条目含 title/uploader）、搜索、Cookies
 - `python/guitar_stem_split/history.py`：workspace 状态持久化（自由 dict，新字段直接合并）
@@ -53,6 +54,7 @@ Python：
 
 C++（`plugin/Source/`）：
 
+- `BackendBridge.cpp`：任务分发——daemon 优先（`submitDaemonJob`/`pollDaemonJob`/`requestDaemonJobCancel`），失败回退 `startDirectProcessLocked`；45s 启动超时；daemon 随 app 退出终止
 - `PluginEditor.cpp`：主 UI、导入两阶段（展开→勾选→下载：`startUrlImport`/`runUrlImportDownloads`/`finishUrlImport`）、workspace 读写、节拍器与 BPM/Offset/拍组、i18n 显示层
 - `MetronomeAudioSource.cpp`：点击音生成、偏移、拍组 pattern（三档重音）
 - `WaveformOverview.cpp`：波形 + 拍格绘制（`paintBeatGrid`）+ Alt 拖动对齐（`beginBeatGridDrag`/`updateBeatGridDrag`）

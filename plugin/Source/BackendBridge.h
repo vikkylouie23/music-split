@@ -3,6 +3,8 @@
 #include <juce_core/juce_core.h>
 #include <juce_events/juce_events.h>
 
+#include <optional>
+
 class BackendBridge : private juce::Timer
 {
 public:
@@ -77,6 +79,20 @@ private:
     juce::File resolvePythonExecutable() const;
     juce::StringArray buildCommandLine (const Request& request, const juce::File& pythonRoot) const;
 
+    // Daemon mode: a persistent `guitar-stem-split serve` process keeps model
+    // weights loaded across jobs. Any daemon failure falls back to the classic
+    // per-job child process.
+    void initialiseStatusFor (const Request& request);
+    void startDirectProcessLocked (const Request& request);
+    int resolveDaemonPort() const;
+    bool daemonHealthCheck (int timeoutMs) const;
+    bool startDaemonProcess();
+    bool submitDaemonJob (const Request& request);
+    void pollDaemonJob();
+    void requestDaemonJobCancel();
+    void shutdownDaemon();
+    void fallbackToDirectProcess (const Request& request);
+
     mutable juce::CriticalSection lock;
     std::unique_ptr<juce::ChildProcess> childProcess;
     // Child stdout/stderr are drained by a dedicated reader thread because the
@@ -91,6 +107,13 @@ private:
     double lastObservedStatusUpdate = 0.0;
     juce::uint32 lastActivityMs = 0;
     bool logDirectoryEnsured = false;
+
+    std::unique_ptr<juce::ChildProcess> daemonProcess;
+    std::optional<Request> pendingDaemonRequest;
+    juce::String daemonJobId;
+    int daemonPort = 0;
+    bool daemonStarting = false;
+    juce::uint32 daemonStartAttemptMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BackendBridge)
 };

@@ -131,6 +131,87 @@ class PipelineServerTests(unittest.TestCase):
         else:
             self.fail("expected HTTP 400")
 
+    def test_snapshot_merges_completion_fields_from_status_file(self) -> None:
+        def fake_runner(job_dir: Path, payload: dict) -> dict:
+            status_path = job_dir / f"{payload['job_id']}.status.json"
+            status_path.write_text(
+                json.dumps(
+                    {
+                        "progress": 1.0,
+                        "phase": "done",
+                        "message": "Stage 4/4: Separation finished",
+                        "summary": "Done in 3.2s | mode=full | splitter=local | format=wav",
+                        "running": False,
+                        "finished": True,
+                        "failed": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return {"summary": {"total_seconds": 3.2}}
+
+        server, jobs_dir = self._start_server(fake_runner)
+        job_id = self._post_job(server, {"input": "/tmp/in.mp3", "output": "/tmp/out"})["id"]
+        deadline = time.time() + 10
+        snapshot = {}
+        while time.time() < deadline:
+            snapshot = self._get(server, f"/jobs/{job_id}")
+            if snapshot["state"] == "done":
+                break
+            time.sleep(0.05)
+        self.assertTrue(snapshot["finished"])
+        self.assertFalse(snapshot["failed"])
+        self.assertIn("Done in", snapshot["summary"])
+
+    def test_cancel_endpoint_cancels_running_job(self) -> None:
+        started = threading.Event()
+
+        def slow_runner(job_dir: Path, payload: dict) -> dict:
+            started.set()
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                if (job_dir / f"{payload['job_id']}.status.json.cancel").exists():
+                    from guitar_stem_split.status import PipelineCancelledError
+
+                    raise PipelineCancelledError()
+                time.sleep(0.05)
+            return {}
+
+        server, jobs_dir = self._start_server(slow_runner)
+        job_id = self._post_job(server, {"input": "/tmp/in.mp3", "output": "/tmp/out"})["id"]
+        self.assertTrue(started.wait(timeout=10))
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.bound_port}/jobs/{job_id}/cancel",
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            cancel_snapshot = json.loads(response.read())
+        self.assertTrue(cancel_snapshot["cancel_requested"])
+        self.assertTrue((jobs_dir / f"{job_id}.status.json.cancel").exists())
+
+        deadline = time.time() + 10
+        snapshot = {}
+        while time.time() < deadline:
+            snapshot = self._get(server, f"/jobs/{job_id}")
+            if snapshot["state"] == "cancelled":
+                break
+            time.sleep(0.05)
+        self.assertEqual(snapshot["state"], "cancelled")
+        self.assertIsNone(snapshot["error"])
+
+    def test_model_preset_resolution_applied_to_payload(self) -> None:
+        from guitar_stem_split.worker import _apply_model_preset
+
+        payload = {"model_preset": "mel-band-roformer-guitar"}
+        _apply_model_preset(payload)
+        self.assertEqual(payload["process_mode"], "guitar-only")
+        self.assertEqual(payload["guitar_splitter"], "local")
+        self.assertEqual(payload["stems_backend"], "bs-roformer")
+        self.assertEqual(payload["bs_roformer_model_type"], "mel_band_roformer")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,6 +60,48 @@ BackendBridge::BackendBridge() = default;
 BackendBridge::~BackendBridge()
 {
     cancel();
+    shutdownDaemon();
+}
+
+namespace
+{
+constexpr int defaultDaemonPort = 8331;
+constexpr int daemonStartupTimeoutMs = 45'000;
+
+// Minimal JSON HTTP helper: a non-empty body makes the request a POST.
+bool daemonJsonRequest (const juce::String& url,
+                        const juce::String& body,
+                        int timeoutMs,
+                        juce::var& parsedOut,
+                        int& statusCodeOut)
+{
+    auto target = juce::URL (url);
+    if (body.isNotEmpty())
+        target = target.withPOSTData (body);
+
+    auto statusCode = 0;
+    auto stream = std::unique_ptr<juce::InputStream> (target.createInputStream (
+        juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+            .withConnectionTimeoutMs (timeoutMs)
+            .withExtraHeaders ("Content-Type: application/json")
+            .withStatusCode (&statusCode)));
+    if (stream == nullptr)
+        return false;
+
+    statusCodeOut = statusCode;
+    if (statusCode < 200 || statusCode >= 300)
+        return false;
+
+    parsedOut = juce::JSON::parse (stream->readEntireStreamAsString());
+    return true;
+}
+
+juce::File daemonJobsDirectory()
+{
+    return juce::File::getSpecialLocation (juce::File::tempDirectory)
+        .getChildFile ("GuitarStemSplit")
+        .getChildFile ("daemon-jobs");
+}
 }
 
 bool BackendBridge::start (const Request& request)
@@ -87,22 +129,44 @@ bool BackendBridge::start (const Request& request)
         return false;
     }
 
-    const auto bundledPythonExecutable = resolveBundledPythonExecutable();
-    tempJobDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                     .getChildFile ("GuitarStemSplit")
-                     .getChildFile (juce::Uuid().toString());
-    if (! tempJobDir.createDirectory())
+    // Daemon path first: a warm `serve` process skips the per-job model load.
+    // Set GSS_DISABLE_DAEMON=1 to force the classic per-job process.
+    const auto daemonDisabled =
+        juce::SystemStats::getEnvironmentVariable ("GSS_DISABLE_DAEMON", {}).trim() == "1";
+
+    if (! daemonDisabled)
     {
-        status.phase = "error";
-        status.message = "Unable to create the backend job workspace.";
-        status.error = "Temp directory creation failed.";
-        status.failed = true;
-        status.finished = true;
-        status.running = false;
-        publishStatus();
-        return false;
+        daemonPort = resolveDaemonPort();
+        if (daemonHealthCheck (300))
+        {
+            if (submitDaemonJob (request))
+            {
+                startTimer (statusPollMs);
+                return true;
+            }
+            appendToSessionLog ("Daemon job submit failed; falling back to a per-job process.");
+        }
+        else if (startDaemonProcess())
+        {
+            tempJobDir = juce::File();
+            initialiseStatusFor (request);
+            status.message = "Starting the separation daemon (first job loads model weights)...";
+            appendToSessionLog ("Launching separation daemon on port " + juce::String (daemonPort) + ".");
+            pendingDaemonRequest = request;
+            daemonStarting = true;
+            daemonStartAttemptMs = juce::Time::getMillisecondCounter();
+            publishStatus();
+            startTimer (statusPollMs);
+            return true;
+        }
     }
 
+    startDirectProcessLocked (request);
+    return status.running;
+}
+
+void BackendBridge::initialiseStatusFor (const Request& request)
+{
     status = {};
     status.phase = "launch";
     status.message = "Launching offline separation backend";
@@ -120,7 +184,29 @@ bool BackendBridge::start (const Request& request)
     lastObservedStatusUpdate = 0.0;
     lastActivityMs = juce::Time::getMillisecondCounter();
     logDirectoryEnsured = false;
+}
 
+void BackendBridge::startDirectProcessLocked (const Request& request)
+{
+    const auto bundledPythonExecutable = resolveBundledPythonExecutable();
+    tempJobDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                     .getChildFile ("GuitarStemSplit")
+                     .getChildFile (juce::Uuid().toString());
+    if (! tempJobDir.createDirectory())
+    {
+        status.phase = "error";
+        status.message = "Unable to create the backend job workspace.";
+        status.error = "Temp directory creation failed.";
+        status.failed = true;
+        status.finished = true;
+        status.running = false;
+        publishStatus();
+        return;
+    }
+
+    initialiseStatusFor (request);
+
+    const auto pythonRoot = resolveBackendPythonRoot();
     const auto pythonExecutable = resolvePythonExecutable();
     childProcess = std::make_unique<juce::ChildProcess>();
     appendToSessionLog ("Starting backend job");
@@ -146,7 +232,7 @@ bool BackendBridge::start (const Request& request)
         status.running = false;
         appendToSessionLog ("Python runtime unavailable.");
         publishStatus();
-        return false;
+        return;
     }
 
     appendToSessionLog ("Python executable: " + pythonExecutable.getFullPathName());
@@ -165,7 +251,7 @@ bool BackendBridge::start (const Request& request)
         status.failed = true;
         appendToSessionLog ("Failed to start backend process.");
         publishStatus();
-        return false;
+        return;
     }
 
     outputReader = std::make_unique<ProcessOutputReaderThread> (*childProcess, outputLock, pendingProcessOutput);
@@ -173,7 +259,239 @@ bool BackendBridge::start (const Request& request)
 
     publishStatus();
     startTimer (statusPollMs);
+}
+
+int BackendBridge::resolveDaemonPort() const
+{
+    const auto forced = juce::SystemStats::getEnvironmentVariable ("GSS_DAEMON_PORT", {}).trim();
+    const auto parsed = forced.getIntValue();
+    return parsed > 0 ? parsed : defaultDaemonPort;
+}
+
+bool BackendBridge::daemonHealthCheck (int timeoutMs) const
+{
+    juce::var parsed;
+    auto statusCode = 0;
+    if (! daemonJsonRequest ("http://127.0.0.1:" + juce::String (daemonPort) + "/health",
+                             {}, timeoutMs, parsed, statusCode))
+        return false;
+
+    auto* object = parsed.getDynamicObject();
+    return object != nullptr && (bool) object->getProperty ("ok");
+}
+
+bool BackendBridge::startDaemonProcess()
+{
+    const auto jobsDir = daemonJobsDirectory();
+    if (! jobsDir.createDirectory())
+        return false;
+
+    const auto pythonRoot = resolveBackendPythonRoot();
+    const auto pythonExecutable = resolvePythonExecutable();
+    if (! pythonRoot.isDirectory() || ! pythonExecutable.existsAsFile())
+        return false;
+
+    juce::StringArray pythonPathEntries;
+    pythonPathEntries.add (pythonRoot.getFullPathName());
+    const auto bundledSitePackages = resolveBundledSitePackagesRoot();
+    if (bundledSitePackages.isDirectory())
+        pythonPathEntries.add (bundledSitePackages.getFullPathName());
+
+    juce::StringArray args;
+    args.add ("/usr/bin/env");
+    args.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+    args.add ("TORCH_HOME=" + resolveModelsRoot().getChildFile ("demucs/torch-cache").getFullPathName());
+    args.add (pythonExecutable.getFullPathName());
+    args.add ("-m");
+    args.add ("guitar_stem_split");
+    args.add ("serve");
+    args.add ("--host");
+    args.add ("127.0.0.1");
+    args.add ("--port");
+    args.add (juce::String (daemonPort));
+    args.add ("--jobs-dir");
+    args.add (jobsDir.getFullPathName());
+
+    daemonProcess = std::make_unique<juce::ChildProcess>();
+    if (! daemonProcess->start (args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+    {
+        daemonProcess.reset();
+        return false;
+    }
     return true;
+}
+
+bool BackendBridge::submitDaemonJob (const Request& request)
+{
+    auto* payload = new juce::DynamicObject();
+    payload->setProperty ("input", request.inputFile.getFullPathName());
+    payload->setProperty ("output", request.outputDirectory.getFullPathName());
+    payload->setProperty ("device", request.device);
+    payload->setProperty ("one_click_preset", request.preset);
+    payload->setProperty ("model_preset", request.modelPreset);
+    payload->setProperty ("output_format", request.outputFormat);
+    payload->setProperty ("mp3_bitrate_kbps", request.mp3BitrateKbps);
+    payload->setProperty ("guitar_splitter", request.guitarSplitter);
+    payload->setProperty ("process_mode", request.processMode);
+    payload->setProperty ("keep_intermediate", request.keepIntermediate);
+    payload->setProperty ("write_manifest", request.writeManifest);
+    payload->setProperty ("export_mid_side_debug", request.exportMidSideDebug);
+
+    const auto bandsplit = resolveModelsRoot().getChildFile ("bandsplit/bandsplit_lead_rhythm.ckpt");
+    if (bandsplit.existsAsFile())
+        payload->setProperty ("bandsplit_checkpoint", bandsplit.getFullPathName());
+
+    juce::var parsed;
+    auto statusCode = 0;
+    const auto submitted = daemonJsonRequest (
+        "http://127.0.0.1:" + juce::String (daemonPort) + "/jobs",
+        juce::JSON::toString (juce::var (payload), false), 3000, parsed, statusCode);
+    if (! submitted)
+    {
+        appendToSessionLog ("Daemon POST /jobs failed with HTTP " + juce::String (statusCode) + ".");
+        return false;
+    }
+
+    auto* object = parsed.getDynamicObject();
+    const auto jobId = object != nullptr ? object->getProperty ("id").toString() : juce::String();
+    if (jobId.isEmpty())
+    {
+        appendToSessionLog ("Daemon POST /jobs returned no job id.");
+        return false;
+    }
+
+    tempJobDir = juce::File();
+    initialiseStatusFor (request);
+    daemonJobId = jobId;
+    status.message = "Job accepted by the separation daemon.";
+    appendToSessionLog ("Daemon job " + jobId + " submitted (port " + juce::String (daemonPort) + ").");
+    appendToSessionLog ("Daemon job log: " + daemonJobsDirectory().getChildFile (jobId + ".log").getFullPathName());
+    publishStatus();
+    return true;
+}
+
+void BackendBridge::pollDaemonJob()
+{
+    juce::var parsed;
+    auto statusCode = 0;
+    if (! daemonJsonRequest ("http://127.0.0.1:" + juce::String (daemonPort) + "/jobs/" + daemonJobId,
+                             {}, 2000, parsed, statusCode))
+    {
+        appendToSessionLog ("Daemon job poll failed (HTTP " + juce::String (statusCode) + ").");
+        status.phase = "error";
+        status.message = "The separation daemon connection was lost.";
+        status.error = "Lost contact with the separation daemon while the job was running.";
+        status.running = false;
+        status.finished = true;
+        status.failed = true;
+        daemonJobId.clear();
+        stopTimer();
+        shutdownDaemon();
+        publishStatus();
+        return;
+    }
+
+    auto* object = parsed.getDynamicObject();
+    if (object == nullptr)
+        return;
+
+    const auto state = object->getProperty ("state").toString();
+    status.phase = object->getProperty ("phase").toString();
+    status.message = object->getProperty ("message").toString();
+    status.progress = (double) object->getProperty ("progress");
+    status.updatedAt = (double) object->getProperty ("updated_at");
+    lastActivityMs = juce::Time::getMillisecondCounter();
+
+    if (state == "done")
+    {
+        status.running = false;
+        status.finished = true;
+        status.failed = false;
+        status.progress = 1.0;
+        const auto summary = object->getProperty ("summary").toString();
+        if (summary.isNotEmpty())
+            status.resultSummary = summary;
+        else if (status.manifestFile.existsAsFile())
+        {
+            const auto manifest = juce::JSON::parse (status.manifestFile.loadFileAsString());
+            if (auto* manifestObject = manifest.getDynamicObject())
+                if (auto* summaryObject = manifestObject->getProperty ("summary").getDynamicObject())
+                    status.resultSummary = "Done in " + juce::String ((double) summaryObject->getProperty ("total_seconds"), 1) + "s"
+                                         + " | mode=" + summaryObject->getProperty ("process_mode").toString()
+                                         + " | splitter=" + summaryObject->getProperty ("splitter").toString()
+                                         + " | format=" + summaryObject->getProperty ("output_format").toString();
+        }
+        daemonJobId.clear();
+        stopTimer();
+        appendToSessionLog ("Daemon job finished.");
+        publishStatus();
+        cleanupTempJobDir();
+        return;
+    }
+
+    if (state == "failed")
+    {
+        status.running = false;
+        status.finished = true;
+        status.failed = true;
+        status.error = object->getProperty ("error").toString();
+        if (status.error.isEmpty())
+            status.error = "The daemon job failed.";
+        daemonJobId.clear();
+        stopTimer();
+        appendToSessionLog ("Daemon job failed: " + status.error);
+        publishStatus();
+        return;
+    }
+
+    if (state == "cancelled")
+    {
+        status.phase = "cancelled";
+        status.message = "Separation cancelled.";
+        status.running = false;
+        status.finished = true;
+        status.failed = true;
+        daemonJobId.clear();
+        stopTimer();
+        appendToSessionLog ("Daemon job cancelled.");
+        publishStatus();
+        return;
+    }
+
+    status.running = true;
+    publishStatus();
+}
+
+void BackendBridge::requestDaemonJobCancel()
+{
+    if (daemonJobId.isEmpty())
+        return;
+
+    juce::var parsed;
+    auto statusCode = 0;
+    daemonJsonRequest ("http://127.0.0.1:" + juce::String (daemonPort) + "/jobs/" + daemonJobId + "/cancel",
+                       "{}", 1000, parsed, statusCode);
+    daemonJobId.clear();
+}
+
+void BackendBridge::shutdownDaemon()
+{
+    const juce::ScopedLock scopedLock (lock);
+    if (daemonProcess != nullptr)
+    {
+        daemonProcess->kill();
+        daemonProcess->waitForProcessToFinish (2000);
+        daemonProcess.reset();
+    }
+    daemonJobId.clear();
+    daemonStarting = false;
+    pendingDaemonRequest.reset();
+}
+
+void BackendBridge::fallbackToDirectProcess (const Request& request)
+{
+    appendToSessionLog ("Falling back to a per-job backend process.");
+    startDirectProcessLocked (request);
 }
 
 void BackendBridge::cancel()
@@ -181,6 +499,13 @@ void BackendBridge::cancel()
     stopTimer();
 
     const juce::ScopedLock scopedLock (lock);
+
+    if (daemonJobId.isNotEmpty())
+        requestDaemonJobCancel();
+
+    pendingDaemonRequest.reset();
+    daemonStarting = false;
+
     terminateChildProcess();
 
     if (status.running)
@@ -194,7 +519,6 @@ void BackendBridge::cancel()
         publishStatus();
     }
 }
-
 BackendBridge::Status BackendBridge::getStatus() const
 {
     const juce::ScopedLock scopedLock (lock);
@@ -214,6 +538,43 @@ void BackendBridge::removeListener (Listener* listener)
 void BackendBridge::timerCallback()
 {
     const juce::ScopedLock scopedLock (lock);
+
+    if (daemonStarting)
+    {
+        if (daemonHealthCheck (250))
+        {
+            daemonStarting = false;
+            const auto request = *pendingDaemonRequest;
+            pendingDaemonRequest.reset();
+            if (! submitDaemonJob (request))
+                fallbackToDirectProcess (request);
+        }
+        else if (daemonProcess != nullptr && ! daemonProcess->isRunning())
+        {
+            appendToSessionLog ("Separation daemon exited during startup; falling back to a per-job process.");
+            const auto request = *pendingDaemonRequest;
+            pendingDaemonRequest.reset();
+            daemonStarting = false;
+            shutdownDaemon();
+            fallbackToDirectProcess (request);
+        }
+        else if (juce::Time::getMillisecondCounter() - daemonStartAttemptMs > daemonStartupTimeoutMs)
+        {
+            appendToSessionLog ("Separation daemon did not become healthy in time; falling back to a per-job process.");
+            const auto request = *pendingDaemonRequest;
+            pendingDaemonRequest.reset();
+            daemonStarting = false;
+            shutdownDaemon();
+            fallbackToDirectProcess (request);
+        }
+        return;
+    }
+
+    if (daemonJobId.isNotEmpty())
+    {
+        pollDaemonJob();
+        return;
+    }
 
     updateFromStatusFile();
     drainPendingProcessOutput();

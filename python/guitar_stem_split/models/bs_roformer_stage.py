@@ -236,6 +236,7 @@ class BSRoformerStage:
             message=f"Stage 2/4: Starting {self.config.model.bs_roformer_model_type} on {input_file.name}",
             progress=0.10,
         )
+        self.reporter.raise_if_cancelled()
 
         if self._should_force_cpu():
             self.logger.log(
@@ -246,6 +247,7 @@ class BSRoformerStage:
         self._prepare_input_folder(input_file, input_dir)
         command = self._build_command(input_dir=input_dir, store_dir=store_dir, checkpoint=checkpoint, config_path=config_path)
         self._run_external_inference(command, repo_dir)
+        self.reporter.raise_if_cancelled()
 
         exported_files: dict[str, Path] = {}
         processing_files: dict[str, Path] = {}
@@ -254,6 +256,7 @@ class BSRoformerStage:
         export_end_progress = 0.90 if self.runtime.process_mode == "stems-only" else 0.55
 
         for stem_index, stem_name in enumerate(expected_instruments):
+            self.reporter.raise_if_cancelled()
             canonical_stem_name = canonical_instrument_map[stem_name]
             raw_file = self._resolve_raw_output(store_dir, stem_name)
             exported_file = output_dir / f"{input_file.stem}_{canonical_stem_name}{suffix}"

@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any
 
 
+class PipelineCancelledError(Exception):
+    """Raised at pipeline checkpoint boundaries when a cancel marker appears."""
+
+
 @dataclass
 class StatusSnapshot:
     phase: str
@@ -73,6 +77,18 @@ class StatusReporter:
                     f"running={payload.running} finished={payload.finished} failed={payload.failed} "
                     f"message={payload.message}\n"
                 )
+
+    def cancel_requested(self) -> bool:
+        """Cooperative cancellation: an external supervisor (the HTTP daemon)
+        drops a `<status_file>.cancel` marker next to the status file; pipeline
+        loops poll this between chunks."""
+        if self.status_file is None:
+            return False
+        return self.status_file.with_name(self.status_file.name + ".cancel").exists()
+
+    def raise_if_cancelled(self) -> None:
+        if self.cancel_requested():
+            raise PipelineCancelledError()
 
     def read(self) -> dict[str, Any] | None:
         if self.status_file is None or not self.status_file.exists():

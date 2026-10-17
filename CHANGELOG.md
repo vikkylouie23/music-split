@@ -1,5 +1,12 @@
 # Changelog
 
+## daemon-wiring-2026-10-18
+
+- The app now runs separations through the persistent daemon: `BackendBridge` checks `GET /health` on the local `guitar-stem-split serve` process, starts one if needed (first job shows "starting daemon" while weights load once), submits jobs over `POST /jobs` and polls the HTTP snapshot instead of spawning a per-job Python process. Model weights stay loaded across jobs, so back-to-back runs skip the repeated Demucs/BandSplit load entirely. Any daemon failure (submit error, lost connection, startup timeout of 45 s) falls back transparently to the classic per-job process; `GSS_DISABLE_DAEMON=1` forces the old path and `GSS_DAEMON_PORT` overrides the default 8331.
+- Cooperative cancellation: `POST /jobs/<id>/cancel` drops a `<job>.status.json.cancel` marker; pipeline checkpoints (Demucs chunks, BS-RoFormer stages, BandSplit, stage boundaries) poll the marker via `StatusReporter.raise_if_cancelled()` and abort into a dedicated `cancelled` job state. Cancelling an app job keeps the daemon warm for the next run; the daemon process is terminated on app quit.
+- `GET /jobs/<id>` snapshots now merge `summary`, `running`, `finished`, `failed` and `error` from the job status file so the C++ poller consumes the same protocol as the per-job path; job payloads support `model_preset` resolution mirroring the CLI's `--model-preset`.
+- Worker tests extended to 10 (snapshot merge, running-job cancel, model-preset payload resolution); verified live against a real `serve` process (health, submit, failure path, cancel endpoint). 75 Python tests green.
+
 ## ui-responsiveness-2026-10-18
 
 - UI stalls fixed: `workspace-state` (and every lightweight CLI command) no longer imports the torch stack — `python/guitar_stem_split/__init__.py` now exposes `run_pipeline` lazily and `cli.py` imports `pipeline` / `mvsep_api` inside the commands that need them. The app's workspace save/load helper dropped from ~1.4 s to ~45 ms per invocation, which used to freeze the message thread on stop, song switch and the 1.5 s debounce after any workspace change.

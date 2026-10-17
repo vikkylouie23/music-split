@@ -172,6 +172,7 @@ class BandSplitSeparator:
             message="Separating guitar stem into lead and rhythm",
             progress=0.55,
         )
+        self.reporter.raise_if_cancelled()
 
         if self.config.model.bandsplit_checkpoint.exists():
             lead, rhythm = self._run_model(waveform.to(self.device), sr)

@@ -88,6 +88,7 @@ class DemucsStage:
 
         start = time.time()
         for index, offset in enumerate(offsets):
+            self.reporter.raise_if_cancelled()
             chunk = tensor_chunk(mix_audio)
             chunk = type(chunk)(chunk, offset, segment_length)
             chunk_out = apply_model(
@@ -123,6 +124,7 @@ class DemucsStage:
         export_start_progress = 0.54
         export_end_progress = 0.90 if self.runtime.process_mode == "stems-only" else 0.55
         for stem_index, stem_name in enumerate(self.config.stems):
+            self.reporter.raise_if_cancelled()
             out_file = output_dir / f"{input_file.stem}_{stem_name}{suffix}"
             stem_audio = estimated[0, stem_index]
             processing_file = out_file

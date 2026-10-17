@@ -211,6 +211,7 @@ def run_pipeline(
 
     demucs_output_dir = output_dir / "stems"
     if should_run_demucs:
+        reporter.raise_if_cancelled()
         stem_separator = create_stem_separator(config, runtime, reporter, model_pool=model_pool)
         separation_result = stem_separator.separate(input_file, demucs_output_dir)
         stems = separation_result.exported_files
@@ -233,6 +234,7 @@ def run_pipeline(
                 logger.log("becruily guitar replacement produced no guitar stem; kept the Demucs stem.")
 
     if runtime.process_mode != "stems-only":
+        reporter.raise_if_cancelled()
         if runtime.guitar_splitter != "local":
             try:
                 mvsep = MvsepLeadRhythmClient(config, runtime, reporter)
@@ -266,6 +268,7 @@ def run_pipeline(
 
     track_metadata = estimate_track_metadata(input_file, logger)
 
+    reporter.raise_if_cancelled()
     reporter.write(
         phase="finalize",
         message="Stage 4/4: Writing manifest",

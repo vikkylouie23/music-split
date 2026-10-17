@@ -218,6 +218,12 @@ curl -X POST http://127.0.0.1:8331/jobs -H 'Content-Type: application/json' \
   -d '{"input": "/absolute/path/song.mp3", "output": "/absolute/path/output", "device": "auto"}'
 ```
 
+The standalone app uses this daemon automatically: it starts one on first split,
+submits jobs over HTTP and falls back to a per-job process if the daemon is
+unavailable. Cancel a running job with `POST /jobs/<id>/cancel` (cooperative —
+checked between model chunks). `GSS_DISABLE_DAEMON=1` forces per-job processes,
+`GSS_DAEMON_PORT` overrides the default port 8331.
+
 Model downloads and weight files are SHA-256 verified via `models/model_checksums.json`.
 
 ### Practice package export

@@ -14,9 +14,11 @@ from urllib.parse import urlparse
 
 from .config import AppConfig, RuntimeOptions
 from .model_pool import ModelPool
-from .pipeline import run_pipeline
+from .status import PipelineCancelledError
 
 JobRunner = Callable[[Path, dict[str, Any]], dict[str, Any]]
+
+MODEL_PRESET_MEL_BAND_ROFORMER_GUITAR = "mel-band-roformer-guitar"
 
 
 class Job:
@@ -30,6 +32,7 @@ class Job:
         self.progress = 0.0
         self.phase = "queued"
         self.message = "Waiting for an available worker."
+        self.cancel_requested = False
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -41,6 +44,7 @@ class Job:
             "error": self.error,
             "updated_at": self.updated_at,
             "manifest": self.manifest,
+            "cancel_requested": self.cancel_requested,
         }
 
 
@@ -52,6 +56,17 @@ def _read_status_file(jobs_dir: Path, job_id: str) -> dict[str, Any] | None:
         return json.loads(status_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _apply_model_preset(payload: dict[str, Any]) -> None:
+    """Replicates the CLI's `--model-preset` resolution on the job payload."""
+    if payload.get("model_preset") != MODEL_PRESET_MEL_BAND_ROFORMER_GUITAR:
+        return
+    if not payload.get("process_mode") or payload["process_mode"] == "stems-only":
+        payload["process_mode"] = "guitar-only"
+    payload["guitar_splitter"] = "local"
+    payload["stems_backend"] = "bs-roformer"
+    payload["bs_roformer_model_type"] = "mel_band_roformer"
 
 
 def _build_runtime(payload: dict[str, Any]) -> RuntimeOptions:
@@ -93,10 +108,13 @@ def _build_config(payload: dict[str, Any]) -> AppConfig:
 
 
 def run_job_with_pool(pool: ModelPool, jobs_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    from .pipeline import run_pipeline
+
     job_id = payload["job_id"]
     input_file = Path(payload["input"]).resolve()
     output_dir = Path(payload["output"]).resolve()
     jobs_dir.mkdir(parents=True, exist_ok=True)
+    _apply_model_preset(payload)
     runtime = _build_runtime(payload)
     config = _build_config(payload)
     return run_pipeline(
@@ -114,9 +132,10 @@ class PipelineServer:
     """Threaded JSON HTTP server that runs separation jobs sequentially with a shared ModelPool.
 
     Endpoints:
-      POST /jobs        {"input": "...", "output": "...", ...} -> {"id": "...", "state": "queued"}
-      GET  /jobs/<id>   job snapshot incl. progress from the job status file
-      GET  /health      {"ok": true, "model_pool": {...}, "jobs": {"queued": n, "running": n, "done": n, "failed": n}}
+      POST /jobs              {"input": "...", "output": "...", ...} -> {"id": "...", "state": "queued"}
+      GET  /jobs/<id>         job snapshot incl. progress from the job status file
+      POST /jobs/<id>/cancel  cooperative cancel via the status-file cancel marker
+      GET  /health            {"ok": true, "model_pool": {...}, "jobs": {...}}
     """
 
     def __init__(
@@ -197,12 +216,37 @@ class PipelineServer:
                         snapshot["progress"] = float(status.get("progress", 0.0))
                         snapshot["phase"] = str(status.get("phase", ""))
                         snapshot["message"] = str(status.get("message", ""))
+                        snapshot["summary"] = str(status.get("summary", ""))
+                        snapshot["running"] = bool(status.get("running", False))
+                        snapshot["finished"] = bool(status.get("finished", False))
+                        snapshot["failed"] = bool(status.get("failed", False))
+                        if status.get("error"):
+                            snapshot["error"] = str(status["error"])
                     self._send(200, snapshot)
                     return
                 self._send(404, {"error": "not found"})
 
             def do_POST(self) -> None:  # noqa: N802
-                if urlparse(self.path).path != "/jobs":
+                path = urlparse(self.path).path
+                if path.endswith("/cancel") and path.startswith("/jobs/"):
+                    job_id = path[: -len("/cancel")].rsplit("/", 1)[-1]
+                    with server._lock:
+                        job = server._jobs.get(job_id)
+                        if job is None:
+                            self._send(404, {"error": f"unknown job {job_id}"})
+                            return
+                        job.cancel_requested = True
+                        job.updated_at = time.time()
+                        if job.state in {"queued", "running"}:
+                            cancel_marker = server.jobs_dir / f"{job_id}.status.json.cancel"
+                            cancel_marker.parent.mkdir(parents=True, exist_ok=True)
+                            cancel_marker.write_text("cancel", encoding="utf-8")
+                            if job.state == "queued":
+                                job.state = "cancelled"
+                                job.message = "Cancelled before starting."
+                    self._send(200, job.snapshot())
+                    return
+                if path != "/jobs":
                     self._send(404, {"error": "not found"})
                     return
                 length = int(self.headers.get("Content-Length", "0"))
@@ -227,16 +271,24 @@ class PipelineServer:
         while True:
             job = self._queue.get()
             try:
-                job.state = "running"
-                job.phase = "prepare"
-                job.message = "Separation started."
-                job.updated_at = time.time()
-                payload = dict(job.payload)
-                payload["job_id"] = job.id
-                job.manifest = self.runner(self.jobs_dir, payload)
-                job.state = "done"
-                job.progress = 1.0
-                job.message = "Finished."
+                if job.cancel_requested:
+                    job.state = "cancelled"
+                    job.message = "Cancelled before starting."
+                else:
+                    job.state = "running"
+                    job.phase = "prepare"
+                    job.message = "Separation started."
+                    job.updated_at = time.time()
+                    payload = dict(job.payload)
+                    payload["job_id"] = job.id
+                    job.manifest = self.runner(self.jobs_dir, payload)
+                    job.state = "done"
+                    job.progress = 1.0
+                    job.message = "Finished."
+            except PipelineCancelledError:
+                job.state = "cancelled"
+                job.error = None
+                job.message = "Separation cancelled."
             except Exception as exc:
                 job.state = "failed"
                 job.error = f"{exc}"
