@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <atomic>
+#include <deque>
 #include <memory>
 
 #include "PluginProcessor.h"
@@ -337,6 +338,7 @@ private:
     juce::TextEditor bpmEditor;
     juce::TextEditor beatOffsetEditor;
     juce::TextEditor beatGroupEditor;
+    juce::TextButton bpmTapButton { "Tap" };
     juce::ComboBox processModeBox;
     juce::ComboBox historyBox;
 
@@ -409,6 +411,7 @@ private:
     double activeMetronomeBpm = 0.0;
     double activeBeatOffsetSeconds = 0.0;
     std::vector<int> activeBeatGroups { 4 };
+    std::deque<juce::uint32> bpmTapTimestamps;
     juce::uint32 countInEndAtMs = 0;
     bool countInPending = false;
     bool workspaceDirty = false;

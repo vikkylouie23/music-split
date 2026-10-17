@@ -1103,6 +1103,35 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (beatOffsetEditor);
     addAndMakeVisible (beatGroupEditor);
 
+    bpmTapButton.setColour (juce::TextButton::buttonColourId, Theme::panelAlt());
+    bpmTapButton.setColour (juce::TextButton::buttonOnColourId, Theme::panelAlt().brighter (0.08f));
+    bpmTapButton.setColour (juce::TextButton::textColourOffId, Theme::text());
+    bpmTapButton.setColour (juce::TextButton::textColourOnId, Theme::text());
+    bpmTapButton.setTooltip (Strings::tr ("Tap in time with the music to set the tempo."));
+    bpmTapButton.onClick = [this]
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        if (! bpmTapTimestamps.empty() && now - bpmTapTimestamps.back() > 2500u)
+            bpmTapTimestamps.clear();
+        bpmTapTimestamps.push_back (now);
+        if (bpmTapTimestamps.size() > 6)
+            bpmTapTimestamps.pop_front();
+        if (bpmTapTimestamps.size() < 2)
+            return;
+
+        const auto spanMs = bpmTapTimestamps.back() - bpmTapTimestamps.front();
+        const auto intervals = bpmTapTimestamps.size() - 1;
+        if (spanMs == 0)
+            return;
+
+        activeMetronomeBpm = juce::jlimit (30.0, 300.0, 60000.0 * (double) intervals / (double) spanMs);
+        metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
+        workspaceDirty = true;
+        refreshMetronomeControls();
+        refreshTempoEditors();
+    };
+    addAndMakeVisible (bpmTapButton);
+
     processModeBox.addItem ("Full Pipeline", 1);
     processModeBox.addItem ("Stems Only", 2);
     processModeBox.addItem ("Guitar Split Only", 3);
@@ -1608,6 +1637,12 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     metronomeToggle.setBounds (transportRow.removeFromLeft (74));
     transportRow.removeFromLeft (8);
     countInToggle.setBounds (transportRow.removeFromLeft (94));
+    // Reveal/log actions live at the right edge of the transport row; a
+    // dedicated bottom row would overflow the card column at the default
+    // window height.
+    openLogButton.setBounds (transportRow.removeFromRight (120));
+    transportRow.removeFromRight (8);
+    openOutputButton.setBounds (transportRow.removeFromRight (120));
 
     transportPanel.removeFromTop (6);
     auto transportMeta = transportPanel.removeFromTop (18);
@@ -1642,6 +1677,8 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     bpmLabel.setBounds (beatRow.removeFromLeft (34));
     beatRow.removeFromLeft (4);
     bpmEditor.setBounds (beatRow.removeFromLeft (48));
+    beatRow.removeFromLeft (6);
+    bpmTapButton.setBounds (beatRow.removeFromLeft (46));
     beatRow.removeFromLeft (14);
     beatOffsetLabel.setBounds (beatRow.removeFromLeft (44));
     beatRow.removeFromLeft (4);
@@ -1661,10 +1698,6 @@ void GuitarStemSplitAudioProcessorEditor::resized()
 
     playbackSpeedLabel.setBounds (0, 0, 0, 0);
 
-    auto buttonRow = lowerArea.removeFromTop (34);
-    openOutputButton.setBounds (buttonRow.removeFromLeft (120));
-    buttonRow.removeFromLeft (8);
-    openLogButton.setBounds (buttonRow.removeFromLeft (120));
     cancelButton.setBounds (0, 0, 0, 0);
 
     summaryCardBounds = {};

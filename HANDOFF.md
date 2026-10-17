@@ -34,11 +34,15 @@
 
 ## 二、剩余工作（建议按此顺序）
 
-1. **VST3/AU 发布**（用户明确暂缓）：签名、公证、Logic/Ableton 宿主内冒烟。
-2. **默认窗口高度下的右栏布局**：1440x900 下 transport 卡片之下，「打开导出目录/打开日志」按钮行贴近编辑器底边（历史遗留；transport 卡片本身已修复，四行内容全部在卡内）。若要彻底解决，需压缩 progress 卡或提高默认窗口高度（当前 resize 范围 1120x700–1920x1200）。
-3. **daemon 实测调优**：接线已完成并冒烟通过，但尚未在 app 里跑完整个真模型分离任务做计时对比；建议第一次实跑时观察 session log（`Daemon job ... submitted` / 每任务耗时应显著低于冷启动）。
-4. **运营**：有正式发布节奏后补 Release Note 点名致谢、社区渠道。
-5. **可选打磨**：BPM tap 按钮、拍格吸附到循环点、拍组预设下拉（3+2+2 / 2+2+3 / 3+3 等常见奇拍）。
+1. **VST3/AU 正式发布**：签名与公证需要 Apple Developer 身份（用户提供证书后：codesign + notarize + staple，三个目标各自处理）。宿主侧已验证——`auval -v aufx Gss1 Open` 全项通过（渲染/参数/MIDI）；Logic/Ableton 内人工冒烟仍待做。
+2. **运营**：有正式发布节奏后补 Release Note 点名致谢、社区渠道。
+3. **可选打磨**：拍格吸附到循环点、拍组预设下拉（3+2+2 / 2+2+3 / 3+3 等常见奇拍）。
+
+已完成的收尾（本轮）：
+- **右栏布局**：「打开导出目录/打开日志」挪进 transport 卡顶行右端，独立底行删除，1440x900 下右栏完整无裁剪。
+- **BPM 点按**：BPM 旁 `Tap` 按钮，最近 6 次点击取平均（2.5s 重置窗口），实时更新节拍器/输入框/workspace。
+- **daemon 计时实测**（90s 立体声、stems-only、MPS、htdemucs_6s）：冷 34.7s → 热 29.4s，权重加载约 5s/会话一次性；诚实结论：推理占大头，收益为每任务数秒级（full 工作流还额外复用 BandSplit）。
+- **htdemucs_6s 权重已下载**到 `models/demucs/torch-cache`（此前本机只有 4 源 htdemucs，与 6 轨配置不匹配会越界失败）。
 
 ## 三、关键文件地图
 
@@ -88,7 +92,8 @@ cmake --build plugin_build --config Release -j 8
 
 - **ffmpeg 未安装**：本机 `ffmpeg` 缺失，MP3/FLAC 导入转码会失败（有明确提示）。正式使用前 `brew install ffmpeg`；`--keep-original` 可跳过转码。
 - **Python 运行时**：用 `runtime/bin/python`（3.12，含 torch/demucs/yt-dlp 等），不要用系统 3.9。
-- **模型文件**：`models/**/*.ckpt`、`third_party/Music-Source-Separation-Training/`、`runtime/` 都在 `.gitignore` 里，不随 git 分发。
+- **模型文件**：`models/**/*.ckpt`、`third_party/Music-Source-Separation-Training/`、`runtime/` 都在 `.gitignore` 里，不随 git 分发。本机 torch-cache 现有 `htdemucs`（4 源）与 `htdemucs_6s`（6 源）两份；产品配置固定 6 轨，缺 6s 权重会触发下载。
+- **AU 验证命令**：`auval -v aufx Gss1 Open`（需先把 .component 拷进 `~/Library/Audio/Plug-Ins/Components/`）。
 - **许可**：becruily 吉他权重仅非商用（作者口头声明，无正式许可）；商业化前必须替换或取得授权。
 - **MVSep**：需要 token 才能用云分离；本地默认路径不消耗额度。
 - **i18n 约定**：后端状态消息保持英文协议，翻译只在 C++ 显示层做；新增后端消息时需在 `translateBackendMessage` 加规则（或保持英文回退）；新增静态 UI 文案要在 `Strings.cpp` 的 `chineseByEnglish` 表补映射。

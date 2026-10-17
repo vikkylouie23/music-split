@@ -1,5 +1,13 @@
 # Changelog
 
+## layout-tap-daemon-tuning-2026-10-18
+
+- Transport card layout: 「Reveal Exports」/「Open Log」 moved from a dedicated bottom row (which overflowed the card column at the default 1440x900 window) to the right end of the transport button row; the right-hand column now fits cleanly with nothing clipped.
+- BPM tap tempo: a `Tap` button next to the BPM field averages the last six taps (2.5 s reset window) to set the click tempo, updating the metronome, editors and workspace state live.
+- Daemon timing measured end-to-end on real weights (90 s stereo file, stems-only, MPS): cold job 34.7 s vs warm 29.4 s — the model load costs ~5 s once per session and every later job skips it; the honest takeaway is that inference dominates, so the win is per-task seconds rather than minutes for stems-only runs (full workflows additionally reuse the BandSplit weights).
+- AU host-side smoke: `auval -v aufx Gss1 Open` passes Apple's validation (render tests across sample rates, parameter scheduling, MIDI) after installing the built component into `~/Library/Audio/Plug-Ins/Components`. Signing/notarization remain deferred pending an Apple Developer identity.
+- Local model cache bootstrapped: `htdemucs_6s` weights downloaded into `models/demucs/torch-cache` (via the demucs loader); the earlier 4-source `htdemucs` checkpoint alone cannot drive the 6-stem config.
+
 ## daemon-wiring-2026-10-18
 
 - The app now runs separations through the persistent daemon: `BackendBridge` checks `GET /health` on the local `guitar-stem-split serve` process, starts one if needed (first job shows "starting daemon" while weights load once), submits jobs over `POST /jobs` and polls the HTTP snapshot instead of spawning a per-job Python process. Model weights stay loaded across jobs, so back-to-back runs skip the repeated Demucs/BandSplit load entirely. Any daemon failure (submit error, lost connection, startup timeout of 45 s) falls back transparently to the classic per-job process; `GSS_DISABLE_DAEMON=1` forces the old path and `GSS_DAEMON_PORT` overrides the default 8331.

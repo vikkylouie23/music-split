@@ -108,6 +108,8 @@ const std::unordered_map<std::string, const char*> chineseByEnglish = {
     { "Beat-grid offset in milliseconds, e.g. -120.", "拍点偏移（毫秒），例如 -120。" },
     { "Beat grouping, e.g. 4 or 3+2+2. Group starts get accented clicks.", "拍组，例如 4 或 3+2+2。每组第一拍为重音。" },
     { "Group", "拍组" },
+    { "Tap", "点按" },
+    { "Tap in time with the music to set the tempo.", "跟着音乐点按几下即可测定速度。" },
     { "Choose Song", "选择歌曲" },
     { "Export Folder", "导出文件夹" },
     { "Ultra Clean", "极致干净" },

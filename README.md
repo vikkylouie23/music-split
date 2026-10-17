@@ -263,7 +263,8 @@ speed and key shift) when you load a song, stop playback, switch songs, or quit.
 The transport now has a click track at the detected song BPM (available after a run)
 and a one-bar count-in before playback. The beat grid is tunable by hand:
 
-- **BPM** overrides the detected tempo; **Offset (ms)** shifts the grid in time.
+- **BPM** overrides the detected tempo (or tap the **Tap** button in time with
+  the music to measure it); **Offset (ms)** shifts the grid in time.
 - **Group** sets the beat grouping, e.g. `4` or `3+2+2` for grouped meters —
   group starts get accented clicks and the bar start a stronger downbeat.
 - The original-track waveform overlays the grid; **Alt-drag** on the waveform to
