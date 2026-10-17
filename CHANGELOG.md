@@ -1,5 +1,12 @@
 # Changelog
 
+## release-prep-grid-polish-2026-10-18
+
+- Release packaging (source + standalone app model, plugin signing parked): `CREDITS.md` (dependency/model/font license table incl. the JUCE AGPLv3 decision), `RELEASE_NOTES.md` (v0.1.0 draft + publishing checklist), and `scripts/package_release.sh` which verifies weights, ad-hoc re-signs the app (a zip invalidates the original signature), and assembles a versioned zip with SHA-256 — verified end-to-end (474 MB output). `releases/*.zip` is gitignored.
+- Beat-group preset dropdown (4 / 3 / 3+2 / 2+3 / 3+3 / 3+2+2 / 2+2+3 / 3+3+3) fills the free-text field and stays in sync with the active pattern; custom input remains.
+- Unparseable beat-group text turns red immediately instead of waiting for the focus-lost revert.
+- Loop points snap to the beat grid for both mouse selection and the `[` / `]` keyboard flow; hold Shift for free placement.
+
 ## review-fixes-2026-10-18
 
 - Review pass over the beat-grid / import-preview / daemon / responsiveness changes; four fixes:

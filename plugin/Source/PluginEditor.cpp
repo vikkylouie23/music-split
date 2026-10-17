@@ -1103,6 +1103,28 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (beatOffsetEditor);
     addAndMakeVisible (beatGroupEditor);
 
+    // Live validation: flag an unparseable pattern immediately instead of
+    // waiting for the focus-lost revert.
+    beatGroupEditor.onTextChange = [this]
+    {
+        const auto text = beatGroupEditor.getText().trim();
+        const auto valid = text.isEmpty() || ! parseBeatGroupPatternText (text).empty();
+        beatGroupEditor.setColour (juce::TextEditor::textColourId,
+                                   valid ? Theme::text() : Theme::danger());
+    };
+
+    for (const auto* preset : { "4", "3", "3+2", "2+3", "3+3", "3+2+2", "2+2+3", "3+3+3" })
+        beatGroupPresetBox.addItem (juce::CharPointer_ASCII (preset), beatGroupPresetBox.getNumItems() + 1);
+    beatGroupPresetBox.setTooltip (Strings::tr ("Common beat-group presets; the field also accepts custom patterns like 2+2+3."));
+    beatGroupPresetBox.onChange = [this]
+    {
+        if (beatGroupPresetBox.getSelectedId() == 0)
+            return;
+        beatGroupEditor.setText (beatGroupPresetBox.getText(), juce::dontSendNotification);
+        applyTempoEditors();
+    };
+    addAndMakeVisible (beatGroupPresetBox);
+
     bpmTapButton.setColour (juce::TextButton::buttonColourId, Theme::panelAlt());
     bpmTapButton.setColour (juce::TextButton::buttonOnColourId, Theme::panelAlt().brighter (0.08f));
     bpmTapButton.setColour (juce::TextButton::textColourOffId, Theme::text());
@@ -1687,6 +1709,8 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     beatGroupLabel.setBounds (beatRow.removeFromLeft (40));
     beatRow.removeFromLeft (4);
     beatGroupEditor.setBounds (beatRow.removeFromLeft (56));
+    beatRow.removeFromLeft (6);
+    beatGroupPresetBox.setBounds (beatRow.removeFromLeft (72));
 
     auto knobLabel = knobColumn.removeFromTop (14);
     masterVolumeLabel.setBounds (knobLabel.withTrimmedLeft (2));
@@ -1694,7 +1718,6 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     outputGainSlider.setBounds (knobColumn.removeFromTop (28));
 
     action.removeFromTop (10);
-    auto lowerArea = action;
 
     playbackSpeedLabel.setBounds (0, 0, 0, 0);
 
@@ -2549,7 +2572,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
         waveformMetaLabel.setText (Strings::tr ("Original track | ") + input.getFileName(), juce::dontSendNotification);
         waveformHintLabel.setText (
             dragActive ? "Release to import this file into the original-track preview."
-                       : "Click or drag to seek. Arrow keys seek, [ sets loop start, ] sets loop end, and Alt-drag aligns the beat grid.",
+                       : "Click or drag to seek. [ and ] set loop points snapped to the beat grid (Shift for free placement); Alt-drag aligns the grid.",
             juce::dontSendNotification
         );
     }
@@ -2708,6 +2731,16 @@ void GuitarStemSplitAudioProcessorEditor::refreshTempoEditors()
                                   juce::dontSendNotification);
     if (! beatGroupEditor.hasKeyboardFocus (true))
         beatGroupEditor.setText (formatBeatGroupPattern (activeBeatGroups), juce::dontSendNotification);
+    const auto patternText = formatBeatGroupPattern (activeBeatGroups);
+    auto matchingPresetId = 0;
+    for (int index = 1; index <= beatGroupPresetBox.getNumItems(); ++index)
+        if (beatGroupPresetBox.getItemText (index - 1) == patternText)
+        {
+            matchingPresetId = index;
+            break;
+        }
+    if (beatGroupPresetBox.getSelectedId() != matchingPresetId)
+        beatGroupPresetBox.setSelectedId (matchingPresetId, juce::dontSendNotification);
 }
 
 void GuitarStemSplitAudioProcessorEditor::applyTempoEditors()

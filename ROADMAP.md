@@ -98,11 +98,18 @@
 - daemon 轮询补 30 分钟 stall 看门狗（仅 running 计时，queued→running 转换重置）；worker 结束后清理 cancel 标记；Escape 可中止拍格拖动。
 - 复核确认：JUCE CriticalSection 为递归锁（shutdown 重入安全）。
 
+### 2026-10-18 · 发布准备 + 拍格打磨（`<this-commit>`）
+
+- 发布形态定为**源码 + 打包 Standalone app**（插件签名暂缓）：新增 `CREDITS.md`（依赖/模型/字体的许可总表，含 JUCE AGPLv3 决策提示）、`RELEASE_NOTES.md`（v0.1.0 草稿 + 发布清单）、`scripts/package_release.sh`（校验权重 → ad-hoc 重签 → 组装 zip + 校验和，已实跑产出 474MB 包）。
+- 拍组预设下拉：常用拍组（4/3/3+2/2+3/3+3/3+2+2/2+2+3/3+3+3）一键填入，保留自由输入；当前值自动同步选中项。
+- 无效拍组输入即时红字反馈（此前要等失焦才回退）。
+- 循环点吸附拍格：拖选与 `[` `]` 键盘循环点落到最近的拍线（按住 Shift 自由放置）。
+
 ## In flight / Next
 
-1. **插件形态发布**：VST3/AU 已构建且 `auval` 通过；剩余签名/公证（需 Apple Developer 身份）与 Logic/Ableton 宿主内人工冒烟。
-2. **运营模板**：待正式发布节奏确定后补 Release Note 点名致谢与社区渠道。
-3. **可选打磨**：拍格吸附到循环点、拍组预设下拉（3+2+2 / 2+2+3 / 3+3 等常见奇拍）、无效拍组输入的即时反馈。
+1. **首次发布执行**：完成 RELEASE_NOTES.md 清单——选定项目许可证（JUCE 免费档要求 AGPLv3，或购买商业许可）、决定 becruily 非商用检查点是否随包、干净机器安装冒烟、打 tag 附 zip。
+2. **社区渠道**：GitHub Issues/Discussions 或等价渠道（随首次发布开）。
+3. **插件形态发布**（暂缓）：签名、公证、Logic/Ableton 冒烟。
 
 ## 发布流程
 

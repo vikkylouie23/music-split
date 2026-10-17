@@ -416,13 +416,26 @@ After a successful build, the standalone artifact is typically under:
 - The bundled runtime is self-contained; the app resolves `runtime/lib/pythonX.Y/site-packages` by glob, so Python version upgrades do not require code changes.
 - If the bundled runtime is absent, the standalone app falls back to the system `python3`.
 
-## Baseline Release
+## Releases
 
-The current saved baseline release is:
+Distribution model: **source code + packaged standalone app** (plugin-format
+signing is parked). To build a release zip (app + credits + release notes,
+ad-hoc signed):
 
-- `standalone-baseline-2026-03-24`
+```bash
+zsh ./scripts/build_standalone.sh
+zsh ./scripts/package_release.sh     # writes releases/GuitarStemSplit-<version>-macOS.zip
+```
 
-To return to it later, create a fresh branch from the saved tag:
+[`RELEASE_NOTES.md`](RELEASE_NOTES.md) holds the current draft and the
+publishing checklist (license pick, clean-machine test, git tag);
+[`CREDITS.md`](CREDITS.md) is the canonical credits/license table. Zips under
+`releases/` are build artifacts and not committed.
+
+### Baseline
+
+The saved baseline release is `standalone-baseline-2026-03-24`; to return to
+it later:
 
 ```bash
 zsh ./scripts/restore_standalone_baseline.sh

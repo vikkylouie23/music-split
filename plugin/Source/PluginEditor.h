@@ -337,6 +337,7 @@ private:
     juce::TextEditor bpmEditor;
     juce::TextEditor beatOffsetEditor;
     juce::TextEditor beatGroupEditor;
+    juce::ComboBox beatGroupPresetBox;
     juce::TextButton bpmTapButton { "Tap" };
     juce::ComboBox processModeBox;
     juce::ComboBox historyBox;

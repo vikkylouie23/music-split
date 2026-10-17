@@ -23,6 +23,7 @@ artifacts/
 runtime/
 plugin_build/
 releases/*/source.zip
+releases/*.zip
 *.ckpt
 models/mel_band_roformer_guitar/
 third_party/Music-Source-Separation-Training/

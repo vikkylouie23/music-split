@@ -156,8 +156,11 @@ void WaveformOverview::mouseDrag (const juce::MouseEvent& event)
     if (! isSelectingRegion)
         return;
 
-    const auto start = positionToSeconds (selectionAnchorX);
-    const auto end = positionToSeconds (event.position.x);
+    // Loop points land on beat-grid lines when the grid is visible; hold
+    // Shift for free placement.
+    const auto snapDisabled = event.mods.isShiftDown();
+    const auto start = snapLoopPointToBeatGrid (positionToSeconds (selectionAnchorX), snapDisabled);
+    const auto end = snapLoopPointToBeatGrid (positionToSeconds (event.position.x), snapDisabled);
     loopStartSeconds = juce::jmin (start, end);
     loopEndSeconds = juce::jmax (start, end);
 
@@ -273,8 +276,9 @@ void WaveformOverview::mouseUp (const juce::MouseEvent& event)
         return;
     }
 
-    const auto start = positionToSeconds (selectionAnchorX);
-    const auto end = positionToSeconds (event.position.x);
+    const auto snapDisabled = event.mods.isShiftDown();
+    const auto start = snapLoopPointToBeatGrid (positionToSeconds (selectionAnchorX), snapDisabled);
+    const auto end = snapLoopPointToBeatGrid (positionToSeconds (event.position.x), snapDisabled);
     loopStartSeconds = juce::jmin (start, end);
     loopEndSeconds = juce::jmax (start, end);
 
@@ -541,6 +545,9 @@ void WaveformOverview::publishKeyboardLoopRegion (double startSeconds, double en
 {
     loopStartSeconds = juce::jmax (0.0, juce::jmin (startSeconds, endSeconds));
     loopEndSeconds = juce::jmax (loopStartSeconds, juce::jmax (startSeconds, endSeconds));
+    // Keyboard loop points snap to the beat grid too (when it is visible).
+    loopStartSeconds = snapLoopPointToBeatGrid (loopStartSeconds, false);
+    loopEndSeconds = snapLoopPointToBeatGrid (loopEndSeconds, false);
     isSelectingRegion = false;
 
     if (std::abs (loopEndSeconds - loopStartSeconds) < 0.05)
@@ -623,6 +630,14 @@ double WaveformOverview::nearestBeatTime (double seconds) const
     const auto secondsPerBeat = 60.0 / beatGridBpm;
     const auto nearestBeat = std::round ((seconds - beatGridOffsetSeconds) / secondsPerBeat);
     return beatGridOffsetSeconds + nearestBeat * secondsPerBeat;
+}
+
+double WaveformOverview::snapLoopPointToBeatGrid (double seconds, bool snapDisabled) const
+{
+    const auto snapped = nearestBeatTime (seconds);
+    if (snapDisabled || beatGridBpm <= 0.0 || snapped < 0.0)
+        return seconds;
+    return snapped;
 }
 
 void WaveformOverview::paintBeatGrid (juce::Graphics& g, juce::Rectangle<float> area) const

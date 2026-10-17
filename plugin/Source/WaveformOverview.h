@@ -57,6 +57,7 @@ private:
     void updateBeatGridDrag (const juce::MouseEvent& event);
     int beatAccentLevel (long long beatIndex) const;
     double nearestBeatTime (double seconds) const;
+    double snapLoopPointToBeatGrid (double seconds, bool snapDisabled) const;
 
     juce::AudioFormatManager formatManager;
     juce::AudioThumbnailCache thumbnailCache;
