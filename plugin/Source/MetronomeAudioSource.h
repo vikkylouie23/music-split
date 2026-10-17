@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 class MetronomeAudioSource final : public juce::AudioSource
 {
@@ -18,6 +19,11 @@ public:
     void setTempo (double bpm);
     double getTempo() const noexcept;
     void setBeatsPerBar (int beatsPerBar);
+    // Beat groups such as {3, 2, 2}: beats stay evenly spaced, the first beat of
+    // each group is accented and the first beat of the whole cycle is a downbeat.
+    void setBeatGroupPattern (const std::vector<int>& groups);
+    std::vector<int> getBeatGroupPattern() const;
+    int getTotalPatternBeats() const;
     void setBeatOffsetSeconds (double offsetSeconds);
     double getBeatOffsetSeconds() const noexcept;
 

@@ -32,8 +32,15 @@ public:
     void setShowOutline (bool shouldShow);
     void setPlayheadGlowEnabled (bool shouldEnable);
 
+    // Beat grid overlay: evenly spaced beats at `bpm` shifted by `offsetSeconds`,
+    // with the first beat of each group accented (e.g. {3, 2, 2} for 7/8).
+    void setBeatGrid (double bpm, double offsetSeconds, const std::vector<int>& beatGroups);
+    void clearBeatGrid();
+    bool isBeatGridAvailable() const noexcept;
+
     std::function<void(double)> onSeekRequested;
     std::function<void(double, double)> onLoopRegionChanged;
+    std::function<void(double)> onBeatGridOffsetChanged;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -45,6 +52,11 @@ private:
     juce::Rectangle<int> createPlayheadRepaintBounds (double seconds, double duration) const;
     void seekToSeconds (double seconds);
     void publishKeyboardLoopRegion (double startSeconds, double endSeconds);
+    void paintBeatGrid (juce::Graphics& g, juce::Rectangle<float> area) const;
+    bool beginBeatGridDrag (const juce::MouseEvent& event);
+    void updateBeatGridDrag (const juce::MouseEvent& event);
+    int beatAccentLevel (long long beatIndex) const;
+    double nearestBeatTime (double seconds) const;
 
     juce::AudioFormatManager formatManager;
     juce::AudioThumbnailCache thumbnailCache;
@@ -54,8 +66,14 @@ private:
     double durationSeconds = 0.0;
     double loopStartSeconds = 0.0;
     double loopEndSeconds = 0.0;
+    double beatGridBpm = 0.0;
+    double beatGridOffsetSeconds = 0.0;
+    double beatGridDragStartOffsetSeconds = 0.0;
+    double beatGridDragBeatTime = 0.0;
+    std::vector<int> beatGridGroups { 4 };
     bool dragActive = false;
     bool isSelectingRegion = false;
+    bool beatGridDragActive = false;
     bool showContainerChrome = true;
     bool showOutline = true;
     bool playheadGlowEnabled = true;

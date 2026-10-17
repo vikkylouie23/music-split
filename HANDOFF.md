@@ -1,9 +1,8 @@
 # 交接说明（GLM）
 
-> 更新时间：2026-10-18
+> 更新时间：2026-10-18（第二次更新）
 > 分支：`codex/core-ui-refactor`
-> P0–P2 功能检查点：`a6d5841`（本文档随其后提交）
-> 状态：`git status` 干净；Python 72 个测试全绿；C++ Standalone / VST3 / AU 均能构建；烟测与 UI 快照通过。
+> 状态：`git status` 干净；Python 72 个测试全绿；C++ Standalone / VST3 / AU 均能构建；烟测与 UI 快照通过（含拍格 tick 计数）。
 
 ## 一、已完成的能力（按竞品分析 P0/P1/P2）
 
@@ -18,15 +17,16 @@
 
 - **练习包**：`practice-package` 命令，产出 solo + 伴奏 + 原曲（+ lead/rhythm）+ 单文件离线 HTML 播放器（轨道切换、A-B 循环、保调慢速）。
 - **双吉他 L/R 拆分**：`lr-split` 命令，检测双定位吉他轨并导出左/右声道成分。
-- **workspace 状态**：按 history 条目保存/恢复独奏、静音、循环、速度、移调、BPM、拍点偏移；app 端在载入/停止/切歌/退出时自动读写（防抖 1.5s）。
+- **workspace 状态**：按 history 条目保存/恢复独奏、静音、循环、速度、移调、BPM、拍点偏移、拍组；app 端在载入/停止/切歌/退出时自动读写（防抖 1.5s）。
 - **移调**：±12 半音，实时 SoundTouch 路径 + 离线渲染路径（`preview_stretch.py --semitones`）。
-- **节拍器/数拍**：`MetronomeAudioSource` 跟随编辑器时间线，BPM 来自最近一次运行，支持一小节数拍与手动 BPM/Offset 修正。
+- **节拍器/数拍/拍格**：`MetronomeAudioSource` 跟随编辑器时间线，支持手动 BPM/Offset/拍组（如 `3+2+2`，三档重音：小节头/组头/普通拍）；数拍长度 = 一个完整拍组循环；修复了拍点恰好落在音频块边界（尤其从头播放、offset=0 的第一拍）被丢弃的 bug。
+- **拍格可视化**：原曲波形上叠加拍格（普通拍白脚、组头青线、小节头全长线；缩放过远时自动降级隐藏普通拍再隐藏组头线）；**Alt 拖动**波形可 1ms 步进对齐 offset，Offset 输入框与节拍器实时跟随。
 
 ### P2 导入与体验
 
 - **应用内搜索**：导入对话框支持 YouTube / Bilibili 搜索（`ytsearch` / `bilisearch`），结果多选导入（`search-urls` 命令）。
 - **导入队列**：多链接顺序下载、逐条进度、"取消导入"（当前条目完成后停止）。
-- **歌单/合集展开**：队列中每个链接先经 `expand-url` 检查，歌单、合集、B 站多 P 自动展开为逐条任务（上限 200 条 / 40 次展开）。
+- **歌单展开前预览**：所有链接先统一展开；歌单/合集/多 P 条目弹出勾选对话框（标题/上传者/逐条勾选/全选全不选/实时计数），只下载勾选条目；单曲与直链仍直接导入。
 - **Bilibili**：b23.tv 短链解析；浏览器特征头绕过 HTTP 412；可选浏览器 Cookies（Safari/Chrome/Edge/Firefox）；flat 搜索结果懒解析标题。
 - **i18n**：静态文案 + 动态状态句均在显示层翻译；后端状态协议保持英文（C++ 端按英文前缀解析）；系统中文区域自动切换，`GSS_LANG=zh` 可强制。
 - **插件格式**：CMake 已切换为 `Standalone VST3 AU`，三个目标都能构建（未签名/未公证）。
@@ -34,11 +34,11 @@
 
 ## 二、剩余工作（建议按此顺序）
 
-1. **拍格进阶**：自定义拍组（3+2+2）、可视化拍格拖动/对齐。当前已有 BPM + Offset(ms) 手输与持久化，扩展点在 `MetronomeAudioSource`（拍点计算）与 `PluginEditor` 的 transport 布局。
-2. **导入展开前预览**：现在队列直接展开并下载；可加"展开后列出条目、勾选后再下载"的中间步骤（`expand-url` 已返回标题/URL，可复用）。
-3. **VST3/AU 发布**（用户明确暂缓）：签名、公证、Logic/Ableton 宿主内冒烟。
-4. **daemon 接线**：`serve` 已可用，但 JUCE 端 `BackendBridge` 仍是每个任务起新进程；接入后才能真正消除跨任务权重加载。
-5. **运营**：有正式发布节奏后补 Release Note 点名致谢、社区渠道。
+1. **VST3/AU 发布**（用户明确暂缓）：签名、公证、Logic/Ableton 宿主内冒烟。
+2. **daemon 接线**：`serve` 已可用，但 JUCE 端 `BackendBridge` 仍是每个任务起新进程；接入后才能真正消除跨任务权重加载。
+3. **默认窗口高度下的右栏布局**：1440x900 下 transport 卡片之下，「打开导出目录/打开日志」按钮行贴近编辑器底边（历史遗留；transport 卡片本身已修复，四行内容全部在卡内）。若要彻底解决，需压缩 progress 卡或提高默认窗口高度（当前 resize 范围 1120x700–1920x1200）。
+4. **运营**：有正式发布节奏后补 Release Note 点名致谢、社区渠道。
+5. **可选打磨**：BPM tap 按钮、拍格吸附到循环点、拍组预设下拉（3+2+2 / 2+2+3 / 3+3 等常见奇拍）。
 
 ## 三、关键文件地图
 
@@ -47,16 +47,17 @@ Python：
 - `python/guitar_stem_split/benchmark.py` / `scripts/benchmark_guitar.py`：三策略基准
 - `python/guitar_stem_split/model_integrity.py` / `model_pool.py` / `worker.py`：校验、模型池、daemon
 - `python/guitar_stem_split/practice_package.py` / `lr_split.py`：练习包、L/R 拆分
-- `python/guitar_stem_split/import_url.py` / `search_urls.py`：下载、短链、歌单展开、搜索、Cookies
-- `python/guitar_stem_split/history.py`：workspace 状态持久化
+- `python/guitar_stem_split/import_url.py` / `search_urls.py`：下载、短链、歌单展开（条目含 title/uploader）、搜索、Cookies
+- `python/guitar_stem_split/history.py`：workspace 状态持久化（自由 dict，新字段直接合并）
 - `python/guitar_stem_split/preview_stretch.py`：离线变速/移调渲染
 
 C++（`plugin/Source/`）：
 
-- `PluginEditor.cpp`：主 UI、导入队列/搜索、workspace 读写、节拍器与 BPM/Offset、i18n 显示层
-- `MetronomeAudioSource.cpp`：点击音生成与偏移
+- `PluginEditor.cpp`：主 UI、导入两阶段（展开→勾选→下载：`startUrlImport`/`runUrlImportDownloads`/`finishUrlImport`）、workspace 读写、节拍器与 BPM/Offset/拍组、i18n 显示层
+- `MetronomeAudioSource.cpp`：点击音生成、偏移、拍组 pattern（三档重音）
+- `WaveformOverview.cpp`：波形 + 拍格绘制（`paintBeatGrid`）+ Alt 拖动对齐（`beginBeatGridDrag`/`updateBeatGridDrag`）
 - `RealtimeTimeStretchAudioSource.cpp`：SoundTouch 变速/移调
-- `UrlImportDialog.cpp`：搜索 + 多链接 + Cookies 对话框
+- `UrlImportDialog.cpp`：搜索 + 多链接 + Cookies 对话框 + `PlaylistPreviewDialog`（歌单勾选）
 - `Strings.cpp`：英文原文→中文映射（静态 + 动态）
 
 ## 四、验证命令
@@ -69,11 +70,17 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python runtime/bin/python -m unittest disco
 cmake --build plugin_build --config Release -j 8
 
 # 烟测
-./plugin_build/gss_metronome_smoke          # 120 BPM + 250ms offset：4 次点击，首个 ~0.244s
+./plugin_build/gss_metronome_smoke          # 均匀 4/4：120 BPM + 250ms offset，4 次点击，首个 ~0.244s；
+                                            # 3+2+2：8 拍，重音层级 小节头0.55/组头0.48/普通0.38
 ./plugin_build/gss_realtime_stretch_smoke   # 220Hz +12 半音 ≈ 439Hz
 ./plugin_build/gss_preview_smoke <audio>    # 需要音频文件
 ./plugin_build/gss_ui_snapshot /tmp/gss-ui-snapshot 1.0
 ```
+
+`gss_ui_snapshot` 会输出 `ui_separation.png` / `ui_settings.png` / `ui_waveform_grid.png` /
+`ui_waveform_isolated.png` / `ui_transport_card.png` / `ui_playlist_preview.png`，并打印
+`beatGridTicks`（30s@96BPM 期望 ~48）与 transport 卡片几何。注意：该工具在打印 `done` 之后
+退出码为 139（`#define private public` + JUCE teardown 的历史问题，PNG 均已完整写出，不影响使用）。
 
 ## 五、环境与已知坑
 
@@ -82,6 +89,7 @@ cmake --build plugin_build --config Release -j 8
 - **模型文件**：`models/**/*.ckpt`、`third_party/Music-Source-Separation-Training/`、`runtime/` 都在 `.gitignore` 里，不随 git 分发。
 - **许可**：becruily 吉他权重仅非商用（作者口头声明，无正式许可）；商业化前必须替换或取得授权。
 - **MVSep**：需要 token 才能用云分离；本地默认路径不消耗额度。
-- **i18n 约定**：后端状态消息保持英文协议，翻译只在 C++ 显示层做；新增后端消息时需在 `translateBackendMessage` 加规则（或保持英文回退）。
+- **i18n 约定**：后端状态消息保持英文协议，翻译只在 C++ 显示层做；新增后端消息时需在 `translateBackendMessage` 加规则（或保持英文回退）；新增静态 UI 文案要在 `Strings.cpp` 的 `chineseByEnglish` 表补映射。
+- **快照工具的确定性**：编辑器构造时会从本机曲库恢复上次选中曲目（波形/时长会随机器变化）；`gss_ui_snapshot` 已强制换回 30s 合成波形，改动快照逻辑时注意保持。
 - **导入输出目录**：app 导入的文件落在 `~/Library/Application Support/Guitar Stem Split/imports/`。
 - **提交约定**：每个迭代打 checkpoint commit + 更新 `CHANGELOG.md`；C++ 改动后跑烟测与 UI 快照。

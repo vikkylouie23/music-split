@@ -5,12 +5,16 @@
 
 namespace
 {
+constexpr double downbeatFrequency = 2093.0;
 constexpr double accentFrequency = 1568.0;
 constexpr double beatFrequency = 1000.0;
 constexpr double clickLengthSeconds = 0.035;
 constexpr float beatGain = 0.38f;
 constexpr float accentGain = 0.48f;
+constexpr float downbeatGain = 0.55f;
 constexpr double providerDriftToleranceSeconds = 0.015;
+constexpr int maxPatternGroups = 16;
+constexpr int maxPatternTotalBeats = 64;
 
 void renderClick (juce::AudioBuffer<float>& buffer,
                   int startSample,
@@ -37,6 +41,36 @@ void renderClick (juce::AudioBuffer<float>& buffer,
             right[index] += sample;
     }
 }
+
+int normaliseBeatGroupPattern (std::vector<int>& groups)
+{
+    if (groups.empty())
+    {
+        groups = { 4 };
+        return 4;
+    }
+
+    std::vector<int> valid;
+    valid.reserve (groups.size());
+    auto total = 0;
+    for (const auto group : groups)
+    {
+        const auto clamped = juce::jlimit (1, maxPatternTotalBeats, group);
+        if ((int) valid.size() >= maxPatternGroups || total + clamped > maxPatternTotalBeats)
+            break;
+        valid.push_back (clamped);
+        total += clamped;
+    }
+
+    if (valid.empty())
+    {
+        groups = { 4 };
+        return 4;
+    }
+
+    groups = std::move (valid);
+    return total;
+}
 }
 
 struct MetronomeAudioSource::Impl
@@ -44,13 +78,33 @@ struct MetronomeAudioSource::Impl
     PositionProvider positionProvider;
     std::atomic<double> tempoBpm { 120.0 };
     std::atomic<double> beatOffsetSeconds { 0.0 };
-    std::atomic<int> beatsPerBar { 4 };
     std::atomic<bool> playing { false };
 
     juce::CriticalSection lock;
+    int patternGroups[maxPatternGroups] { 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    int patternGroupCount = 1;
+    int patternTotalBeats = 4;
     double sampleRate = 44100.0;
     double positionSeconds = 0.0;
     bool prepared = false;
+
+    int accentLevelForBeat (long long beatIndex) const
+    {
+        auto index = beatIndex % patternTotalBeats;
+        if (index < 0)
+            index += patternTotalBeats;
+        if (index == 0)
+            return 2;
+
+        auto cumulative = 0;
+        for (int i = 0; i < patternGroupCount; ++i)
+        {
+            cumulative += patternGroups[i];
+            if (index == cumulative)
+                return 1;
+        }
+        return 0;
+    }
 
     void start()
     {
@@ -102,12 +156,16 @@ struct MetronomeAudioSource::Impl
         const auto secondsPerBeat = 60.0 / tempo;
         const auto offsetSeconds = beatOffsetSeconds.load();
 
-        const auto firstBeat = std::ceil ((blockStart - offsetSeconds + 1e-6) / secondsPerBeat);
-        const auto lastBeat = std::floor ((blockEnd - offsetSeconds - 1e-6) / secondsPerBeat);
+        // The -1e-6 on firstBeat keeps a click that lands exactly on a block
+        // boundary (notably the very first beat when playing from position 0
+        // with zero offset) in the current block; the previous block already
+        // excluded it via its own floor epsilon.
+        const auto firstBeat = (long long) std::ceil ((blockStart - offsetSeconds - 1e-6) / secondsPerBeat);
+        const auto lastBeat = (long long) std::floor ((blockEnd - offsetSeconds - 1e-6) / secondsPerBeat);
 
-        for (auto beat = firstBeat; beat <= lastBeat; beat += 1.0)
+        for (auto beat = firstBeat; beat <= lastBeat; ++beat)
         {
-            const auto beatTime = offsetSeconds + beat * secondsPerBeat;
+            const auto beatTime = offsetSeconds + (double) beat * secondsPerBeat;
             const auto beatOffset = beatTime - blockStart;
             const auto startSample = juce::roundToInt (beatOffset * sampleRate);
             const auto remaining = info.numSamples - startSample;
@@ -115,10 +173,14 @@ struct MetronomeAudioSource::Impl
                 continue;
 
             const auto numSamples = juce::jmin (remaining, juce::roundToInt (clickLengthSeconds * sampleRate) + 1);
-            const auto accent = (std::fmod (beat, (double) juce::jmax (1, beatsPerBar.load())) < 1e-6);
-            renderClick (*info.buffer, startSample, numSamples, sampleRate,
-                         accent ? accentFrequency : beatFrequency,
-                         accent ? accentGain : beatGain);
+            const auto accentLevel = accentLevelForBeat (beat);
+            const auto frequency = accentLevel >= 2 ? downbeatFrequency
+                                 : accentLevel == 1 ? accentFrequency
+                                                    : beatFrequency;
+            const auto gain = accentLevel >= 2 ? downbeatGain
+                             : accentLevel == 1 ? accentGain
+                                                : beatGain;
+            renderClick (*info.buffer, startSample, numSamples, sampleRate, frequency, gain);
         }
 
         if (positionProvider)
@@ -140,7 +202,36 @@ MetronomeAudioSource::~MetronomeAudioSource() = default;
 void MetronomeAudioSource::setPositionProvider (PositionProvider provider) { impl->positionProvider = std::move (provider); }
 void MetronomeAudioSource::setTempo (double bpm)                            { impl->tempoBpm.store (bpm); }
 double MetronomeAudioSource::getTempo() const noexcept                      { return impl->tempoBpm.load(); }
-void MetronomeAudioSource::setBeatsPerBar (int beatsPerBar)                 { impl->beatsPerBar.store (juce::jlimit (1, 16, beatsPerBar)); }
+
+void MetronomeAudioSource::setBeatsPerBar (int beatsPerBar)
+{
+    setBeatGroupPattern ({ juce::jlimit (1, maxPatternTotalBeats, beatsPerBar) });
+}
+
+void MetronomeAudioSource::setBeatGroupPattern (const std::vector<int>& groups)
+{
+    auto normalised = groups;
+    const auto total = normaliseBeatGroupPattern (normalised);
+
+    const juce::ScopedLock sl (impl->lock);
+    impl->patternGroupCount = (int) normalised.size();
+    for (size_t i = 0; i < normalised.size(); ++i)
+        impl->patternGroups[i] = normalised[i];
+    impl->patternTotalBeats = total;
+}
+
+std::vector<int> MetronomeAudioSource::getBeatGroupPattern() const
+{
+    const juce::ScopedLock sl (impl->lock);
+    return { impl->patternGroups, impl->patternGroups + impl->patternGroupCount };
+}
+
+int MetronomeAudioSource::getTotalPatternBeats() const
+{
+    const juce::ScopedLock sl (impl->lock);
+    return impl->patternTotalBeats;
+}
+
 void MetronomeAudioSource::setBeatOffsetSeconds (double offsetSeconds)      { impl->beatOffsetSeconds.store (offsetSeconds); }
 double MetronomeAudioSource::getBeatOffsetSeconds() const noexcept          { return impl->beatOffsetSeconds.load(); }
 void MetronomeAudioSource::start()                                          { impl->start(); }

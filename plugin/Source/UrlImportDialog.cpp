@@ -43,6 +43,234 @@ juce::String formatDuration (const juce::var& seconds)
 }
 }
 
+namespace
+{
+class PlaylistEntryRow final : public juce::Component
+{
+public:
+    PlaylistEntryRow()
+    {
+        toggle.setColour (juce::ToggleButton::textColourId, Theme::text());
+        toggle.setColour (juce::ToggleButton::tickColourId, Theme::accentSoft());
+        addAndMakeVisible (toggle);
+    }
+
+    void setEntry (int rowIndex,
+                   const juce::String& title,
+                   const juce::String& meta,
+                   bool isChecked,
+                   std::function<void (int, bool)> onToggle)
+    {
+        row = rowIndex;
+        const auto displayTitle = title.isNotEmpty() ? title : meta;
+        toggle.setButtonText (displayTitle);
+        toggle.setTooltip (meta);
+        toggle.setToggleState (isChecked, juce::dontSendNotification);
+        callback = std::move (onToggle);
+    }
+
+    void resized() override
+    {
+        toggle.setBounds (getLocalBounds().reduced (10, 2));
+    }
+
+private:
+    void enablementChanged() override
+    {
+        toggle.setEnabled (isEnabled());
+    }
+
+    int row = -1;
+    juce::ToggleButton toggle;
+    std::function<void (int, bool)> callback;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaylistEntryRow)
+};
+}
+
+PlaylistPreviewDialog::PlaylistPreviewDialog (std::vector<Entry> initialEntries)
+    : entryList ("playlistEntries", this)
+{
+    setLookAndFeel (&lookAndFeel);
+    setOpaque (true);
+    entries = std::move (initialEntries);
+    checked.assign (entries.size(), true);
+    setSize (680, 560);
+
+    titleLabel.setText (Strings::tr ("Select playlist tracks"), juce::dontSendNotification);
+    titleLabel.setFont (Theme::headlineFont (22.0f));
+    titleLabel.setColour (juce::Label::textColourId, Theme::text());
+    addAndMakeVisible (titleLabel);
+
+    subtitleLabel.setText (Strings::tr ("The playlist links expand to these tracks. Uncheck anything you do not want to download."),
+                           juce::dontSendNotification);
+    subtitleLabel.setFont (Theme::bodyFont (13.5f));
+    subtitleLabel.setColour (juce::Label::textColourId, Theme::textMuted());
+    subtitleLabel.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (subtitleLabel);
+
+    entryList.setColour (juce::ListBox::backgroundColourId, Theme::panel());
+    entryList.setColour (juce::ListBox::outlineColourId, Theme::hairline().withAlpha (0.5f));
+    entryList.setOutlineThickness (1);
+    addAndMakeVisible (entryList);
+
+    selectionLabel.setFont (Theme::bodyFont (12.0f));
+    selectionLabel.setColour (juce::Label::textColourId, Theme::textMuted());
+    selectionLabel.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (selectionLabel);
+
+    styleDialogButton (selectAllButton, Theme::panelAlt(), Theme::text());
+    selectAllButton.onClick = [this] { setAllChecked (true); };
+    addAndMakeVisible (selectAllButton);
+    styleDialogButton (deselectAllButton, Theme::panelAlt(), Theme::text());
+    deselectAllButton.onClick = [this] { setAllChecked (false); };
+    addAndMakeVisible (deselectAllButton);
+
+    styleDialogButton (importButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.18f), Theme::text());
+    importButton.onClick = [this]
+    {
+        juce::StringArray selected;
+        for (size_t index = 0; index < entries.size(); ++index)
+            if (checked[index])
+                selected.add (entries[index].url);
+        if (onImport != nullptr && ! selected.isEmpty())
+            onImport (selected);
+        if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
+            dialog->exitModalState (1);
+    };
+    addAndMakeVisible (importButton);
+
+    styleDialogButton (cancelButton, Theme::panelAlt(), Theme::textMuted());
+    cancelButton.onClick = [this]
+    {
+        if (onCancel != nullptr)
+            onCancel();
+        if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
+            dialog->exitModalState (0);
+    };
+    addAndMakeVisible (cancelButton);
+
+    selectAllButton.setButtonText (Strings::tr ("Select All"));
+    deselectAllButton.setButtonText (Strings::tr ("Deselect All"));
+    cancelButton.setButtonText (Strings::tr ("Cancel"));
+    importButton.setButtonText (Strings::tr ("Import"));
+    refreshFooter();
+}
+
+PlaylistPreviewDialog::~PlaylistPreviewDialog()
+{
+    setLookAndFeel (nullptr);
+}
+
+void PlaylistPreviewDialog::paint (juce::Graphics& g)
+{
+    g.fillAll (Theme::panel());
+}
+
+bool PlaylistPreviewDialog::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        cancelButton.triggerClick();
+        return true;
+    }
+    return false;
+}
+
+void PlaylistPreviewDialog::resized()
+{
+    auto bounds = getLocalBounds().reduced (26);
+    titleLabel.setBounds (bounds.removeFromTop (30));
+    subtitleLabel.setBounds (bounds.removeFromTop (36));
+    bounds.removeFromTop (8);
+
+    auto footer = bounds.removeFromBottom (34);
+    bounds.removeFromBottom (10);
+    entryList.setBounds (bounds);
+
+    selectionLabel.setBounds (footer.removeFromLeft (200));
+    footer.removeFromRight (140 + 10 + 110 + 10);
+    deselectAllButton.setBounds (footer.removeFromRight (110));
+    footer.removeFromRight (10);
+    selectAllButton.setBounds (footer.removeFromRight (110));
+
+    auto buttons = getLocalBounds().reduced (26).removeFromBottom (40);
+    importButton.setBounds (buttons.removeFromRight (140));
+    buttons.removeFromRight (10);
+    cancelButton.setBounds (buttons.removeFromRight (110));
+}
+
+int PlaylistPreviewDialog::getNumRows()
+{
+    return (int) entries.size();
+}
+
+void PlaylistPreviewDialog::paintListBoxItem (int, juce::Graphics&, int, int, bool)
+{
+}
+
+juce::Component* PlaylistPreviewDialog::refreshComponentForRow (int rowNumber, bool, juce::Component* existingComponentToUpdate)
+{
+    if (rowNumber < 0 || rowNumber >= (int) entries.size())
+    {
+        delete existingComponentToUpdate;
+        return nullptr;
+    }
+
+    auto* row = dynamic_cast<PlaylistEntryRow*> (existingComponentToUpdate);
+    if (row == nullptr)
+    {
+        delete existingComponentToUpdate;
+        row = new PlaylistEntryRow();
+    }
+
+    juce::StringArray meta;
+    if (entries[(size_t) rowNumber].uploader.isNotEmpty())
+        meta.add (entries[(size_t) rowNumber].uploader);
+    meta.add (entries[(size_t) rowNumber].url);
+
+    juce::Component::SafePointer<PlaylistPreviewDialog> safeThis (this);
+    row->setEntry (rowNumber, entries[(size_t) rowNumber].title, meta.joinIntoString ("  ·  "),
+                   checked[(size_t) rowNumber],
+                   [safeThis] (int index, bool isChecked)
+                   {
+                       if (safeThis != nullptr)
+                           safeThis->setRowChecked (index, isChecked);
+                   });
+    return row;
+}
+
+void PlaylistPreviewDialog::setRowChecked (int rowNumber, bool isChecked)
+{
+    if (rowNumber < 0 || rowNumber >= (int) checked.size())
+        return;
+
+    checked[(size_t) rowNumber] = isChecked;
+    refreshFooter();
+}
+
+void PlaylistPreviewDialog::setAllChecked (bool isChecked)
+{
+    checked.assign (checked.size(), isChecked);
+    entryList.updateContent();
+    entryList.repaint();
+    refreshFooter();
+}
+
+void PlaylistPreviewDialog::refreshFooter()
+{
+    auto selectedCount = 0;
+    for (const auto isChecked : checked)
+        if (isChecked)
+            ++selectedCount;
+
+    selectionLabel.setText (juce::String (selectedCount) + " / " + juce::String ((int) checked.size()) + " "
+                                + Strings::tr ("selected"),
+                            juce::dontSendNotification);
+    importButton.setEnabled (selectedCount > 0);
+    importButton.setButtonText (Strings::tr ("Import") + " (" + juce::String (selectedCount) + ")");
+}
+
 UrlImportDialog::UrlImportDialog()
     : resultsList ("results", this)
 {

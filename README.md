@@ -66,7 +66,7 @@ Where the alternatives win: StemDeck is more polished and bundles lyrics, sectio
 The competitive roadmap in [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md) is implemented through P2, except the intentionally parked plugin-release work:
 
 - **Separation quality (P0).** Benchmarked `htdemucs` / `becruily` / local BandSplit lead-rhythm (`scripts/benchmark_guitar.py`, [BENCHMARK.md](BENCHMARK.md)); optional `--guitar-stem-model becruily`; SHA-256-pinned models with [MODEL_LICENSES.md](models/MODEL_LICENSES.md); persistent daemon (`guitar-stem-split serve`) reusing loaded weights.
-- **Practice workflow (P1).** Offline practice packages with a single-file HTML player; dual-guitar L/R split; per-song workspace state; transpose (±12 semitones); click track with one-bar count-in; manual BPM and beat-offset correction.
+- **Practice workflow (P1).** Offline practice packages with a single-file HTML player; dual-guitar L/R split; per-song workspace state; transpose (±12 semitones); click track with one-bar count-in; manual BPM and beat-offset correction, beat grouping (`3+2+2`), and a visual beat grid on the waveform that can be Alt-dragged into alignment.
 - **Import & polish (P2).** In-app YouTube/Bilibili search and multi-link queue with playlist/multi-P expansion, b23.tv resolution and optional browser cookies; English/Chinese UI (static and status strings); Standalone + VST3 + AU build targets; honest comparison and a public [ROADMAP.md](ROADMAP.md).
 
 Remaining work, verification commands, and known constraints are in [HANDOFF.md](HANDOFF.md).
@@ -108,7 +108,7 @@ cmake --build plugin_build --target gss_ui_snapshot
 ./plugin_build/gss_ui_snapshot /tmp/gss_ui_review
 ```
 
-This writes `ui_separation.png` and `ui_settings.png` (pass a scale factor as the second argument for hi-dpi) using synthesized stems, so layout, icons, and colour coding can be reviewed headlessly.
+This writes `ui_separation.png` and `ui_settings.png` (pass a scale factor as the second argument for hi-dpi) using synthesized stems, so layout, icons, and colour coding can be reviewed headlessly. It also renders zoomed captures of the beat-grid overlay (`ui_waveform_grid.png`, `ui_waveform_isolated.png`), the transport card (`ui_transport_card.png`) and the playlist-selection dialog (`ui_playlist_preview.png`), and prints a pixel-level beat-grid tick count for regression checks.
 
 ## Python Backend Quick Start
 
@@ -255,7 +255,14 @@ speed and key shift) when you load a song, stop playback, switch songs, or quit.
 ### Metronome and count-in
 
 The transport now has a click track at the detected song BPM (available after a run)
-and a one-bar count-in before playback.
+and a one-bar count-in before playback. The beat grid is tunable by hand:
+
+- **BPM** overrides the detected tempo; **Offset (ms)** shifts the grid in time.
+- **Group** sets the beat grouping, e.g. `4` or `3+2+2` for grouped meters —
+  group starts get accented clicks and the bar start a stronger downbeat.
+- The original-track waveform overlays the grid; **Alt-drag** on the waveform to
+  scrub the offset until the lines line up with the music.
+- BPM, offset and grouping persist per song with the rest of the workspace state.
 
 ### Import from a URL
 
@@ -272,6 +279,10 @@ the **Import Link** button in the source panel, where you can paste several link
 YouTube and Bilibili links are supported. b23.tv short links are resolved automatically,
 and `--cookies-from-browser safari|chrome|edge|firefox` (or the dialog checkbox) lets the
 importer reuse a browser session for login-required content.
+
+Playlist, album and multi-P links are expanded before anything downloads: the app lists
+every entry with checkboxes so you can trim the queue first, then downloads only the
+selected tracks.
 
 The import dialog can also search directly:
 

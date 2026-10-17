@@ -54,6 +54,8 @@ void WaveformOverview::paint (juce::Graphics& g)
             g.fillRoundedRectangle (juce::Rectangle<float> (loopX, waveformArea.getY(), loopWidth, waveformArea.getHeight()), 8.0f);
         }
 
+        paintBeatGrid (g, waveformArea);
+
         auto waveformPath = createWaveformPath (waveformArea);
         g.setColour (waveformColour.withAlpha (waveformFillAlpha * 0.72f));
         g.fillPath (waveformPath);
@@ -127,14 +129,24 @@ void WaveformOverview::setShowOutline (bool shouldShow)
 void WaveformOverview::mouseDown (const juce::MouseEvent& event)
 {
     grabKeyboardFocus();
-    mouseDownX = event.position.x;
-    selectionAnchorX = event.position.x;
     isSelectingRegion = false;
     keyboardLoopAnchorSeconds.reset();
+
+    if (beginBeatGridDrag (event))
+        return;
+
+    mouseDownX = event.position.x;
+    selectionAnchorX = event.position.x;
 }
 
 void WaveformOverview::mouseDrag (const juce::MouseEvent& event)
 {
+    if (beatGridDragActive)
+    {
+        updateBeatGridDrag (event);
+        return;
+    }
+
     if (thumbnail.getTotalLength() <= 0.0)
         return;
 
@@ -238,6 +250,13 @@ void WaveformOverview::focusLost (FocusChangeType)
 
 void WaveformOverview::mouseUp (const juce::MouseEvent& event)
 {
+    if (beatGridDragActive)
+    {
+        beatGridDragActive = false;
+        repaint();
+        return;
+    }
+
     if (thumbnail.getTotalLength() <= 0.0)
         return;
 
@@ -524,6 +543,160 @@ void WaveformOverview::publishKeyboardLoopRegion (double startSeconds, double en
 
     if (onLoopRegionChanged != nullptr)
         onLoopRegionChanged (loopStartSeconds, loopEndSeconds);
+
+    repaint();
+}
+
+void WaveformOverview::setBeatGrid (double bpm, double offsetSeconds, const std::vector<int>& beatGroups)
+{
+    auto groups = beatGroups;
+    auto total = 0;
+    for (const auto group : groups)
+        total += juce::jlimit (0, 64, group);
+    if (groups.empty() || total <= 0)
+        groups = { 4 };
+
+    const auto changed = std::abs (beatGridBpm - bpm) > 0.0001
+                      || std::abs (beatGridOffsetSeconds - offsetSeconds) > 0.0001
+                      || beatGridGroups != groups;
+
+    beatGridBpm = juce::jmax (0.0, bpm);
+    beatGridOffsetSeconds = offsetSeconds;
+    beatGridGroups = std::move (groups);
+
+    if (changed)
+        repaint();
+}
+
+void WaveformOverview::clearBeatGrid()
+{
+    if (beatGridBpm <= 0.0)
+        return;
+
+    beatGridBpm = 0.0;
+    beatGridOffsetSeconds = 0.0;
+    beatGridGroups = { 4 };
+    beatGridDragActive = false;
+    repaint();
+}
+
+bool WaveformOverview::isBeatGridAvailable() const noexcept
+{
+    return beatGridBpm > 0.0;
+}
+
+int WaveformOverview::beatAccentLevel (long long beatIndex) const
+{
+    auto total = 0;
+    for (const auto group : beatGridGroups)
+        total += group;
+    if (total <= 0)
+        return 0;
+
+    auto index = beatIndex % total;
+    if (index < 0)
+        index += total;
+    if (index == 0)
+        return 2;
+
+    auto cumulative = 0;
+    for (const auto group : beatGridGroups)
+    {
+        cumulative += group;
+        if (index == cumulative)
+            return 1;
+    }
+    return 0;
+}
+
+double WaveformOverview::nearestBeatTime (double seconds) const
+{
+    if (beatGridBpm <= 0.0)
+        return seconds;
+
+    const auto secondsPerBeat = 60.0 / beatGridBpm;
+    const auto nearestBeat = std::round ((seconds - beatGridOffsetSeconds) / secondsPerBeat);
+    return beatGridOffsetSeconds + nearestBeat * secondsPerBeat;
+}
+
+void WaveformOverview::paintBeatGrid (juce::Graphics& g, juce::Rectangle<float> area) const
+{
+    const auto safeDuration = juce::jmax (thumbnail.getTotalLength(), durationSeconds, 0.001);
+    if (beatGridBpm <= 0.0 || area.getWidth() <= 4.0f)
+        return;
+
+    const auto secondsPerBeat = 60.0 / beatGridBpm;
+    const auto pixelsPerBeat = (float) (area.getWidth() * secondsPerBeat / safeDuration);
+    if (pixelsPerBeat < 2.0f)
+        return;
+
+    // Density fallbacks: plain beats need real breathing room, accented group
+    // starts a bit less, and bar lines stay visible longest.
+    const auto showAccents = pixelsPerBeat >= 4.0f;
+    const auto showPlainBeats = pixelsPerBeat >= 7.0f;
+    const auto emphasis = beatGridDragActive ? 1.5f : 1.0f;
+    // Bright foot on the strip below the waveform body keeps every beat visible
+    // even where the waveform fill covers the ascending line.
+    const auto footHeight = juce::jmin (7.0f, area.getHeight() * 0.12f);
+
+    auto firstBeat = (long long) std::ceil ((0.0 - beatGridOffsetSeconds) / secondsPerBeat - 1e-6);
+    auto lastBeat = (long long) std::floor ((safeDuration - beatGridOffsetSeconds) / secondsPerBeat + 1e-6);
+    firstBeat = juce::jmax (firstBeat, lastBeat - 4096);
+
+    const auto bottom = area.getBottom();
+    for (auto beat = firstBeat; beat <= lastBeat; ++beat)
+    {
+        const auto level = beatAccentLevel (beat);
+        if (level == 0 && ! showPlainBeats)
+            continue;
+        if (level == 1 && ! showAccents)
+            continue;
+
+        const auto x = secondsToPosition (beatGridOffsetSeconds + (double) beat * secondsPerBeat);
+        if (x < area.getX() - 2.0f || x > area.getRight() + 2.0f)
+            continue;
+
+        auto lineLength = footHeight;
+        auto lineAlpha = 0.55f;
+        auto lineColour = juce::Colours::white;
+        if (level == 1)
+        {
+            lineLength = area.getHeight() * 0.40f;
+            lineAlpha = 0.42f;
+            lineColour = Theme::accentSoft();
+        }
+        else if (level == 2)
+        {
+            lineLength = area.getHeight();
+            lineAlpha = 0.46f;
+        }
+
+        g.setColour (lineColour.withAlpha (juce::jlimit (0.0f, 0.9f, lineAlpha * emphasis)));
+        g.drawVerticalLine (juce::roundToInt (x), bottom - lineLength, bottom);
+    }
+}
+
+bool WaveformOverview::beginBeatGridDrag (const juce::MouseEvent& event)
+{
+    if (! event.mods.isAltDown() || beatGridBpm <= 0.0 || thumbnail.getTotalLength() <= 0.0)
+        return false;
+
+    beatGridDragActive = true;
+    beatGridDragStartOffsetSeconds = beatGridOffsetSeconds;
+    beatGridDragBeatTime = nearestBeatTime (positionToSeconds (event.position.x));
+    repaint();
+    return true;
+}
+
+void WaveformOverview::updateBeatGridDrag (const juce::MouseEvent& event)
+{
+    const auto desiredSeconds = positionToSeconds (event.position.x);
+    auto newOffset = beatGridDragStartOffsetSeconds + (desiredSeconds - beatGridDragBeatTime);
+    newOffset = juce::jlimit (-2.0, 2.0, std::round (newOffset * 1000.0) / 1000.0);
+    beatGridOffsetSeconds = newOffset;
+
+    if (onBeatGridOffsetChanged != nullptr)
+        onBeatGridOffsetChanged (newOffset);
 
     repaint();
 }

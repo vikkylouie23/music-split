@@ -1,5 +1,14 @@
 # Changelog
 
+## beatgrid-groups-import-preview-2026-10-18
+
+- Beat groups: the transport gains a `Group` field next to BPM/Offset accepting patterns like `4` or `3+2+2`; beats stay evenly spaced while each group start is accented and the cycle start is a downbeat (three audible click levels). Count-in now spans one full pattern cycle, and the pattern persists per song (`beat_pattern` in workspace state).
+- Visual beat grid: the original-track waveform overlays the click grid — short white feet on every beat, taller cyan lines on group starts, full-height bar lines on cycle starts (density fallbacks hide plain beats then accents when zoomed far out). Alt-drag anywhere on the waveform to scrub the grid offset in 1 ms steps; the Offset field, metronome and workspace state follow live.
+- Metronome fix: a click landing exactly on an audio-block boundary (notably the first beat when playing from position zero with no offset) was previously dropped; the boundary epsilon now keeps it (covered by the extended `gss_metronome_smoke`, which also asserts the 3+2+2 accent placement and amplitude tiers).
+- Import preview before download: pasted/searched links are now all expanded up front; playlists, albums and multi-P entries open a selection dialog (titles, uploaders, per-entry checkboxes, select/deselect all, live count) and only the checked entries are downloaded. Single videos and direct links still import without an extra step.
+- Transport card layout fix: the four content rows (transport buttons, status line, speed pills, tempo inputs) previously overflowed the card's bottom edge by ~16 px; rows and padding were tightened so everything sits inside the card at its minimum height.
+- UI snapshot tool now also renders `ui_waveform_grid.png`, `ui_waveform_isolated.png`, `ui_transport_card.png` and `ui_playlist_preview.png`, and prints a pixel-level beat-grid tick count (48 expected for 30 s @ 96 BPM) plus the transport card geometry for layout regressions.
+
 ## docs-2026-10-18
 
 - README gains a Project Status section summarizing the P0/P1/P2 work; added HANDOFF.md with remaining tasks, key files, verification commands and environment caveats for the next maintainer.

@@ -189,11 +189,21 @@ private:
     void refreshMetronomeControls();
     void applyTempoEditors();
     void refreshTempoEditors();
+    void applyBeatGridToWaveform();
+    static std::vector<int> parseBeatGroupPattern (const juce::String& text);
+    static juce::String formatBeatGroupPattern (const std::vector<int>& groups);
     void localiseStaticUi();
     void showUrlImportDialog();
     void startUrlImport (const juce::StringArray& urls,
                          const juce::String& format,
                          const juce::String& cookiesFromBrowser);
+    void runUrlImportDownloads (const juce::StringArray& urls,
+                                const juce::String& format,
+                                const juce::String& cookiesFromBrowser,
+                                std::shared_ptr<std::atomic<bool>> cancelToken);
+    void finishUrlImport (const juce::StringArray& downloaded,
+                          const juce::StringArray& failures,
+                          bool cancelled);
     void searchTracksAsync (const juce::String& query,
                             const juce::String& source,
                             std::function<void(const juce::Array<juce::var>& results)> onResults,
@@ -285,6 +295,7 @@ private:
     juce::Label transposeLabel;
     juce::Label bpmLabel;
     juce::Label beatOffsetLabel;
+    juce::Label beatGroupLabel;
     juce::Label masterVolumeLabel;
     juce::Label emptyTrackStateLabel;
 
@@ -323,6 +334,7 @@ private:
     juce::ComboBox transposeBox;
     juce::TextEditor bpmEditor;
     juce::TextEditor beatOffsetEditor;
+    juce::TextEditor beatGroupEditor;
     juce::ComboBox processModeBox;
     juce::ComboBox historyBox;
 
@@ -394,6 +406,7 @@ private:
     bool countInEnabled = false;
     double activeMetronomeBpm = 0.0;
     double activeBeatOffsetSeconds = 0.0;
+    std::vector<int> activeBeatGroups { 4 };
     juce::uint32 countInEndAtMs = 0;
     bool countInPending = false;
     bool workspaceDirty = false;

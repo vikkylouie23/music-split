@@ -55,6 +55,36 @@ bool isMelBandRoformerWorkflow (const juce::String& modelPreset)
     return modelPreset == melBandRoformerGuitarModelPreset;
 }
 
+// Parses beat-group text such as "4" or "3+2+2"; returns an empty vector when
+// the text does not describe a usable pattern.
+std::vector<int> parseBeatGroupPatternText (const juce::String& text)
+{
+    const auto tokens = juce::StringArray::fromTokens (text.trim().toLowerCase(), "+, ", "");
+    std::vector<int> groups;
+    auto total = 0;
+    for (const auto& token : tokens)
+    {
+        if (! token.containsOnly ("0123456789"))
+            return {};
+        const auto value = token.getIntValue();
+        if (value < 1 || value > 32)
+            return {};
+        total += value;
+        if (total > 64 || (int) groups.size() >= 16)
+            return {};
+        groups.push_back (value);
+    }
+    return groups;
+}
+
+juce::String formatBeatGroupPatternText (const std::vector<int>& groups)
+{
+    juce::StringArray parts;
+    for (const auto group : groups)
+        parts.add (juce::String (group));
+    return parts.joinIntoString ("+");
+}
+
 juce::String describeWorkflow (const juce::String& processMode,
                                const juce::String& guitarSplitter,
                                const juce::String& modelPreset)
@@ -743,6 +773,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleLabel (transposeLabel, 11.0f, Theme::textMuted());
     styleLabel (bpmLabel, 11.0f, Theme::textMuted());
     styleLabel (beatOffsetLabel, 11.0f, Theme::textMuted());
+    styleLabel (beatGroupLabel, 11.0f, Theme::textMuted());
     styleLabel (masterVolumeLabel, 11.0f, Theme::textMuted());
     styleLabel (emptyTrackStateLabel, 14.0f, Theme::textMuted(), juce::Justification::centred);
 
@@ -752,7 +783,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     inputPathLabel.setText (Strings::tr ("No source file selected"), juce::dontSendNotification);
     outputPathLabel.setText (Strings::tr ("No export folder selected"), juce::dontSendNotification);
     waveformMetaLabel.setText ("Original track preview", juce::dontSendNotification);
-    waveformHintLabel.setText ("Drop audio here, click or drag to seek, and use arrow keys plus [ ] for loop control.", juce::dontSendNotification);
+    waveformHintLabel.setText ("Drop audio here, click or drag to seek, use [ ] for loops, and Alt-drag to align the beat grid.", juce::dontSendNotification);
     stemsTitleLabel.setText (Strings::get ("stems.title", "Stems multi-track view"), juce::dontSendNotification);
     stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
     statusLabel.setText (Strings::get ("status.ready", "Ready for offline separation"), juce::dontSendNotification);
@@ -774,6 +805,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     transposeLabel.setText (Strings::get ("transport.key_shift", "Key Shift"), juce::dontSendNotification);
     bpmLabel.setText ("BPM", juce::dontSendNotification);
     beatOffsetLabel.setText ("Offset", juce::dontSendNotification);
+    beatGroupLabel.setText ("Group", juce::dontSendNotification);
     masterVolumeLabel.setText (Strings::get ("transport.master_vol", "MASTER VOL"), juce::dontSendNotification);
     emptyTrackStateLabel.setText ("No songs processed yet. Click + to start.", juce::dontSendNotification);
 
@@ -805,6 +837,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (transposeLabel);
     addAndMakeVisible (bpmLabel);
     addAndMakeVisible (beatOffsetLabel);
+    addAndMakeVisible (beatGroupLabel);
     addAndMakeVisible (masterVolumeLabel);
     addAndMakeVisible (emptyTrackStateLabel);
     originalWaveformView.setWaveformAppearance (Theme::accent(), 0.85f, 0.90f);
@@ -1026,8 +1059,10 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     };
     styleTempoEditor (bpmEditor, Strings::tr ("Tempo override in BPM (leave empty to use the detected value)."), "0123456789", 3);
     styleTempoEditor (beatOffsetEditor, Strings::tr ("Beat-grid offset in milliseconds, e.g. -120."), "-0123456789", 5);
+    styleTempoEditor (beatGroupEditor, Strings::tr ("Beat grouping, e.g. 4 or 3+2+2. Group starts get accented clicks."), "0123456789+", 17);
     addAndMakeVisible (bpmEditor);
     addAndMakeVisible (beatOffsetEditor);
+    addAndMakeVisible (beatGroupEditor);
 
     processModeBox.addItem ("Full Pipeline", 1);
     processModeBox.addItem ("Stems Only", 2);
@@ -1226,6 +1261,17 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         workspaceDirty = true;
         refreshTransportButtons();
         refreshPreviewState();
+    };
+    originalWaveformView.onBeatGridOffsetChanged = [this] (double newOffsetSeconds)
+    {
+        if (std::abs (newOffsetSeconds - activeBeatOffsetSeconds) <= 0.0005)
+            return;
+        activeBeatOffsetSeconds = newOffsetSeconds;
+        metronomeSource.setBeatOffsetSeconds (newOffsetSeconds);
+        workspaceDirty = true;
+        if (! beatOffsetEditor.hasKeyboardFocus (true))
+            beatOffsetEditor.setText (juce::String (juce::roundToInt (newOffsetSeconds * 1000.0)),
+                                      juce::dontSendNotification);
     };
 
     gainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
@@ -1507,9 +1553,11 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     action.removeFromTop (10);
     const auto transportCardHeight = juce::jlimit (138, 174, juce::roundToInt ((float) action.getHeight() * 0.48f));
     transportCardBounds = action.removeFromTop (transportCardHeight);
-    auto transportPanel = transportCardBounds.reduced (10, 10);
+    // Tighter vertical padding keeps the four content rows (transport, meta,
+    // speed pills, tempo inputs) inside the card at its minimum height.
+    auto transportPanel = transportCardBounds.reduced (12, 8);
 
-    auto transportRow = transportPanel.removeFromTop (44);
+    auto transportRow = transportPanel.removeFromTop (40);
     previewPlayButton.setBounds (transportRow.removeFromLeft (62));
     transportRow.removeFromLeft (8);
     previewStopButton.setBounds (transportRow.removeFromLeft (54));
@@ -1522,18 +1570,19 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     transportRow.removeFromLeft (8);
     countInToggle.setBounds (transportRow.removeFromLeft (94));
 
-    transportPanel.removeFromTop (8);
+    transportPanel.removeFromTop (6);
     auto transportMeta = transportPanel.removeFromTop (18);
     transportStatusLabel.setBounds (transportMeta.removeFromLeft (336));
     transportTimeLabel.setBounds (transportMeta.removeFromRight (132));
 
-    transportPanel.removeFromTop (8);
-    auto lowerCluster = transportPanel.removeFromTop (56);
+    transportPanel.removeFromTop (6);
+    auto lowerCluster = transportPanel.removeFromTop (52);
     auto speedCluster = lowerCluster.removeFromLeft (316);
     auto knobColumn = lowerCluster.removeFromRight (188);
     lowerCluster.removeFromRight (8);
+    auto beatCluster = lowerCluster;
 
-    auto speedPillRow = speedCluster.removeFromTop (32);
+    auto speedPillRow = speedCluster.removeFromTop (30);
     speed35Button.setBounds (speedPillRow.removeFromLeft (46));
     speedPillRow.removeFromLeft (6);
     speed50Button.setBounds (speedPillRow.removeFromLeft (46));
@@ -1545,18 +1594,23 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     speed100Button.setBounds (speedPillRow.removeFromLeft (54));
 
     auto transposeRow = speedCluster;
-    transposeRow.removeFromTop (2);
     transposeLabel.setBounds (transposeRow.removeFromLeft (58));
     transposeRow.removeFromLeft (4);
     transposeBox.setBounds (transposeRow.removeFromLeft (62));
-    transposeRow.removeFromLeft (8);
-    bpmLabel.setBounds (transposeRow.removeFromLeft (34));
-    transposeRow.removeFromLeft (4);
-    bpmEditor.setBounds (transposeRow.removeFromLeft (48));
-    transposeRow.removeFromLeft (6);
-    beatOffsetLabel.setBounds (transposeRow.removeFromLeft (44));
-    transposeRow.removeFromLeft (4);
-    beatOffsetEditor.setBounds (transposeRow.removeFromLeft (52));
+
+    auto beatRow = beatCluster.removeFromBottom (22);
+    beatRow.removeFromLeft (12);
+    bpmLabel.setBounds (beatRow.removeFromLeft (34));
+    beatRow.removeFromLeft (4);
+    bpmEditor.setBounds (beatRow.removeFromLeft (48));
+    beatRow.removeFromLeft (14);
+    beatOffsetLabel.setBounds (beatRow.removeFromLeft (44));
+    beatRow.removeFromLeft (4);
+    beatOffsetEditor.setBounds (beatRow.removeFromLeft (52));
+    beatRow.removeFromLeft (14);
+    beatGroupLabel.setBounds (beatRow.removeFromLeft (40));
+    beatRow.removeFromLeft (4);
+    beatGroupEditor.setBounds (beatRow.removeFromLeft (56));
 
     auto knobLabel = knobColumn.removeFromTop (14);
     masterVolumeLabel.setBounds (knobLabel.withTrimmedLeft (2));
@@ -1930,10 +1984,12 @@ void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata&
     activeTrackMetadata = track;
     activeMetronomeBpm = track.bpm.getDoubleValue();
     activeBeatOffsetSeconds = 0.0;
+    activeBeatGroups = { 4 };
     if (activeMetronomeBpm <= 0.0)
         metronomeSource.stop();
     metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
     metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    metronomeSource.setBeatGroupPattern (activeBeatGroups);
     refreshMetronomeControls();
     refreshTempoEditors();
 
@@ -2005,8 +2061,12 @@ void GuitarStemSplitAudioProcessorEditor::clearTrackPreview()
     clearStandalonePreviewFile();
     activeTrackMetadata.reset();
     activeMetronomeBpm = 0.0;
+    activeBeatOffsetSeconds = 0.0;
+    activeBeatGroups = { 4 };
     metronomeSource.stop();
+    metronomeSource.setBeatGroupPattern (activeBeatGroups);
     refreshMetronomeControls();
+    refreshTempoEditors();
     stemTrackStates.clear();
     selectedStemLaneIndices.clear();
     stemSelectionAnchorIndex = -1;
@@ -2407,7 +2467,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
         waveformMetaLabel.setText (Strings::tr ("Original track | ") + input.getFileName(), juce::dontSendNotification);
         waveformHintLabel.setText (
             dragActive ? "Release to import this file into the original-track preview."
-                       : "Click or drag to seek. Arrow keys seek, [ sets loop start, ] sets loop end, and Esc clears the loop.",
+                       : "Click or drag to seek. Arrow keys seek, [ sets loop start, ] sets loop end, and Alt-drag aligns the beat grid.",
             juce::dontSendNotification
         );
     }
@@ -2530,8 +2590,28 @@ void GuitarStemSplitAudioProcessorEditor::refreshMetronomeControls()
     countInToggle.setToggleState (countInEnabled, juce::dontSendNotification);
     metronomeToggle.setTooltip (
         bpmAvailable
-            ? "Click track at " + juce::String (juce::roundToInt (activeMetronomeBpm)) + " BPM."
+            ? "Click track at " + juce::String (juce::roundToInt (activeMetronomeBpm)) + " BPM, grouped "
+                  + formatBeatGroupPattern (activeBeatGroups) + "."
             : "Click track needs the song BPM from a completed run.");
+    applyBeatGridToWaveform();
+}
+
+void GuitarStemSplitAudioProcessorEditor::applyBeatGridToWaveform()
+{
+    if (activeMetronomeBpm > 0.0)
+        originalWaveformView.setBeatGrid (activeMetronomeBpm, activeBeatOffsetSeconds, activeBeatGroups);
+    else
+        originalWaveformView.clearBeatGrid();
+}
+
+std::vector<int> GuitarStemSplitAudioProcessorEditor::parseBeatGroupPattern (const juce::String& text)
+{
+    return parseBeatGroupPatternText (text);
+}
+
+juce::String GuitarStemSplitAudioProcessorEditor::formatBeatGroupPattern (const std::vector<int>& groups)
+{
+    return formatBeatGroupPatternText (groups);
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshTempoEditors()
@@ -2544,6 +2624,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshTempoEditors()
                                       ? juce::String (juce::roundToInt (activeBeatOffsetSeconds * 1000.0))
                                       : juce::String(),
                                   juce::dontSendNotification);
+    if (! beatGroupEditor.hasKeyboardFocus (true))
+        beatGroupEditor.setText (formatBeatGroupPattern (activeBeatGroups), juce::dontSendNotification);
 }
 
 void GuitarStemSplitAudioProcessorEditor::applyTempoEditors()
@@ -2559,8 +2641,21 @@ void GuitarStemSplitAudioProcessorEditor::applyTempoEditors()
     const auto offsetMs = offsetText.isEmpty() || offsetText == "-" ? 0 : offsetText.getIntValue();
     activeBeatOffsetSeconds = juce::jlimit (-2.0, 2.0, (double) offsetMs / 1000.0);
 
+    const auto groupText = beatGroupEditor.getText().trim();
+    if (groupText.isNotEmpty())
+    {
+        const auto parsedGroups = parseBeatGroupPatternText (groupText);
+        if (! parsedGroups.empty())
+            activeBeatGroups = parsedGroups;
+    }
+    else
+    {
+        activeBeatGroups = { 4 };
+    }
+
     metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
     metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    metronomeSource.setBeatGroupPattern (activeBeatGroups);
     workspaceDirty = true;
     refreshMetronomeControls();
     refreshTempoEditors();
@@ -2605,7 +2700,7 @@ void GuitarStemSplitAudioProcessorEditor::localiseStaticUi()
     resultDetailLabel.setText (Strings::tr ("Live summary appears here while a task is running."), juce::dontSendNotification);
     errorDetailLabel.setText (Strings::tr ("No errors."), juce::dontSendNotification);
     waveformMetaLabel.setText (Strings::tr ("Original track preview"), juce::dontSendNotification);
-    waveformHintLabel.setText (Strings::tr ("Drop audio here, click or drag to seek, and use arrow keys plus [ ] for loop control."),
+    waveformHintLabel.setText (Strings::tr ("Drop audio here, click or drag to seek, use [ ] for loops, and Alt-drag to align the beat grid."),
                                juce::dontSendNotification);
     emptyTrackStateLabel.setText (Strings::tr ("No songs processed yet. Click + to start."), juce::dontSendNotification);
     settingsPathLabel.setText (Strings::tr ("Default export path: follows the source file folder."), juce::dontSendNotification);
@@ -2680,7 +2775,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
     urlImportInProgress = true;
     urlImportCancelToken = std::make_shared<std::atomic<bool>> (false);
     importLinkButton.setButtonText (Strings::tr ("Cancel Import"));
-    statusLabel.setText (Strings::tr ("Importing audio from URL..."), juce::dontSendNotification);
+    statusLabel.setText (Strings::tr ("Expanding playlist links..."), juce::dontSendNotification);
 
     const auto runtime = resolvePreviewStretchRuntime();
     const auto outputDir = getApplicationSupportStateDirectory().getChildFile ("imports");
@@ -2692,12 +2787,200 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
     const auto pythonExecutable = runtime.pythonExecutable;
     const auto cancelToken = urlImportCancelToken;
 
-    std::thread ([safeThis, queue, format, cookiesFromBrowser, pythonRoot, sitePackages, pythonExecutable, outputDir, cancelToken]() mutable
+    // Phase 1: expand every link up front. Single tracks go straight to the
+    // download queue; playlists, albums and multi-P entries are collected for
+    // the selection dialog so nothing is downloaded before the user confirms.
+    std::thread ([safeThis, queue, format, cookiesFromBrowser, pythonRoot, sitePackages, pythonExecutable, cancelToken]() mutable
     {
-        juce::StringArray downloaded;
-        juce::StringArray failures;
-        bool cancelled = false;
+        const auto makeBaseCommand = [&]()
+        {
+            juce::StringArray cmd;
+            juce::StringArray pythonPathEntries;
+            pythonPathEntries.add (pythonRoot.getFullPathName());
+            if (sitePackages.isDirectory())
+                pythonPathEntries.add (sitePackages.getFullPathName());
 
+            cmd.add ("/usr/bin/env");
+            cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+            cmd.add (pythonExecutable.getFullPathName());
+            cmd.add ("-m");
+            cmd.add ("guitar_stem_split");
+            return cmd;
+        };
+
+        struct ExpandedEntry
+        {
+            juce::String url;
+            juce::String title;
+            juce::String uploader;
+        };
+
+        juce::StringArray directUrls;
+        std::vector<ExpandedEntry> previewEntries;
+        int expansions = 0;
+        constexpr int maxExpansions = 40;
+        constexpr int maxQueueItems = 200;
+        auto cancelled = cancelToken != nullptr && cancelToken->load();
+
+        for (const auto& url : queue)
+        {
+            if (cancelled)
+                break;
+
+            if (expansions >= maxExpansions
+                || directUrls.size() + (int) previewEntries.size() >= maxQueueItems)
+            {
+                directUrls.add (url);
+                continue;
+            }
+
+            auto cmd = makeBaseCommand();
+            cmd.add ("expand-url");
+            cmd.add ("--url");
+            cmd.add (url);
+            cmd.add ("--limit");
+            cmd.add ("200");
+            if (cookiesFromBrowser.isNotEmpty())
+            {
+                cmd.add ("--cookies-from-browser");
+                cmd.add (cookiesFromBrowser);
+            }
+
+            juce::ChildProcess process;
+            if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+                continue;
+
+            process.waitForProcessToFinish (-1);
+            const auto output = process.readAllProcessOutput();
+            if (process.getExitCode() != 0)
+            {
+                // Expansion failed; let the direct importer try the raw URL.
+                directUrls.add (url);
+                continue;
+            }
+
+            const auto jsonStart = output.indexOfChar ('{');
+            const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
+            auto* object = parsed.getDynamicObject();
+            if (object == nullptr)
+            {
+                directUrls.add (url);
+                continue;
+            }
+
+            std::vector<ExpandedEntry> entries;
+            if (auto* entryArray = object->getProperty ("entries").getArray())
+                for (const auto& entry : *entryArray)
+                    if (auto* entryObject = entry.getDynamicObject())
+                    {
+                        ExpandedEntry expanded;
+                        expanded.url = entryObject->getProperty ("url").toString();
+                        if (expanded.url.isEmpty())
+                            continue;
+                        expanded.title = entryObject->getProperty ("title").toString();
+                        expanded.uploader = entryObject->getProperty ("uploader").toString();
+                        entries.push_back (std::move (expanded));
+                    }
+
+            const auto isPlaylist = object->getProperty ("is_playlist").toString() == "true";
+            if (isPlaylist && ! entries.empty())
+            {
+                ++expansions;
+                for (auto& entry : entries)
+                {
+                    if (directUrls.size() + (int) previewEntries.size() >= maxQueueItems)
+                        break;
+                    previewEntries.push_back (std::move (entry));
+                }
+            }
+            else if (! entries.empty())
+            {
+                // Single video: the expansion canonicalises the playable URL.
+                directUrls.add (entries.front().url);
+            }
+            else
+            {
+                directUrls.add (url);
+            }
+        }
+
+        juce::MessageManager::callAsync ([safeThis, directUrls, previewEntries, cancelled, format,
+                                          cookiesFromBrowser, cancelToken]() mutable
+        {
+            if (safeThis == nullptr)
+                return;
+
+            if (cancelled)
+            {
+                safeThis->finishUrlImport ({}, {}, true);
+                return;
+            }
+
+            if (previewEntries.empty())
+            {
+                safeThis->runUrlImportDownloads (directUrls, format, cookiesFromBrowser, cancelToken);
+                return;
+            }
+
+            std::vector<PlaylistPreviewDialog::Entry> dialogEntries;
+            dialogEntries.reserve (previewEntries.size());
+            for (auto& entry : previewEntries)
+                dialogEntries.push_back ({ entry.url, entry.title, entry.uploader });
+
+            auto dialog = std::make_unique<PlaylistPreviewDialog> (std::move (dialogEntries));
+            dialog->onImport = [safeThis, directUrls, format, cookiesFromBrowser, cancelToken]
+                               (const juce::StringArray& selectedUrls) mutable
+            {
+                if (safeThis == nullptr)
+                    return;
+                auto allUrls = directUrls;
+                allUrls.addArray (selectedUrls);
+                safeThis->runUrlImportDownloads (allUrls, format, cookiesFromBrowser, cancelToken);
+            };
+            dialog->onCancel = [safeThis]
+            {
+                if (safeThis != nullptr)
+                    safeThis->finishUrlImport ({}, {}, true);
+            };
+
+            juce::DialogWindow::LaunchOptions options;
+            options.content.setOwned (dialog.release());
+            options.dialogTitle = Strings::tr ("Select playlist tracks");
+            options.dialogBackgroundColour = Theme::panel();
+            options.escapeKeyTriggersCloseButton = false;
+            options.useNativeTitleBar = false;
+            options.resizable = false;
+            options.componentToCentreAround = safeThis.getComponent();
+            if (auto* window = options.launchAsync())
+                window->setResizeLimits (680, 560, 680, 560);
+        });
+    }).detach();
+}
+
+void GuitarStemSplitAudioProcessorEditor::runUrlImportDownloads (const juce::StringArray& urls,
+                                                                 const juce::String& format,
+                                                                 const juce::String& cookiesFromBrowser,
+                                                                 std::shared_ptr<std::atomic<bool>> cancelToken)
+{
+    if (urls.isEmpty())
+    {
+        finishUrlImport ({}, {}, false);
+        return;
+    }
+
+    const auto runtime = resolvePreviewStretchRuntime();
+    const auto outputDir = getApplicationSupportStateDirectory().getChildFile ("imports");
+    outputDir.createDirectory();
+
+    const juce::Component::SafePointer<GuitarStemSplitAudioProcessorEditor> safeThis (this);
+    const auto pythonRoot = runtime.pythonRoot;
+    const auto sitePackages = runtime.sitePackages;
+    const auto pythonExecutable = runtime.pythonExecutable;
+    const auto total = urls.size();
+
+    std::thread ([safeThis, urls, total, format, cookiesFromBrowser, pythonRoot, sitePackages, pythonExecutable,
+                  outputDir, cancelToken]() mutable
+    {
         const auto makeBaseCommand = [&]()
         {
             juce::StringArray cmd;
@@ -2723,59 +3006,6 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             if (lastLine.startsWith (prefix))
                 lastLine = lastLine.fromFirstOccurrenceOf (prefix, false, false).trim();
             return lastLine;
-        };
-
-        const auto runExpand = [&] (const juce::String& url,
-                                    bool& isPlaylist,
-                                    juce::StringArray& entryUrls,
-                                    juce::String& errorOut) -> bool
-        {
-            auto cmd = makeBaseCommand();
-            cmd.add ("expand-url");
-            cmd.add ("--url");
-            cmd.add (url);
-            cmd.add ("--limit");
-            cmd.add ("50");
-            if (cookiesFromBrowser.isNotEmpty())
-            {
-                cmd.add ("--cookies-from-browser");
-                cmd.add (cookiesFromBrowser);
-            }
-
-            juce::ChildProcess process;
-            if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
-            {
-                errorOut = "Unable to start the playlist expansion.";
-                return false;
-            }
-
-            process.waitForProcessToFinish (-1);
-            const auto output = process.readAllProcessOutput();
-            if (process.getExitCode() != 0)
-            {
-                errorOut = extractLastErrorLine (output, "Expand failed:");
-                return false;
-            }
-
-            const auto jsonStart = output.indexOfChar ('{');
-            const auto parsed = juce::JSON::parse (jsonStart >= 0 ? output.substring (jsonStart) : output);
-            auto* object = parsed.getDynamicObject();
-            if (object == nullptr)
-            {
-                errorOut = "The playlist expansion returned invalid data.";
-                return false;
-            }
-
-            isPlaylist = object->getProperty ("is_playlist").toString() == "true";
-            if (auto* entries = object->getProperty ("entries").getArray())
-                for (const auto& entry : *entries)
-                    if (auto* entryObject = entry.getDynamicObject())
-                    {
-                        const auto entryUrl = entryObject->getProperty ("url").toString();
-                        if (entryUrl.isNotEmpty())
-                            entryUrls.add (entryUrl);
-                    }
-            return true;
         };
 
         const auto runOne = [&] (const juce::String& url, juce::String& errorOut) -> juce::String
@@ -2823,22 +3053,11 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             return {};
         };
 
-        struct QueueItem
-        {
-            juce::String url;
-            bool skipExpand;
-        };
+        juce::StringArray downloaded;
+        juce::StringArray failures;
+        auto cancelled = false;
 
-        std::deque<QueueItem> pending;
-        for (const auto& url : queue)
-            pending.push_back ({ url, false });
-
-        int processed = 0;
-        int expansions = 0;
-        constexpr int maxQueueItems = 200;
-        constexpr int maxExpansions = 40;
-
-        while (! pending.empty())
+        for (int index = 0; index < urls.size(); ++index)
         {
             if (cancelToken != nullptr && cancelToken->load())
             {
@@ -2846,47 +3065,20 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
                 break;
             }
 
-            auto item = pending.front();
-            pending.pop_front();
-
-            if (! item.skipExpand && expansions < maxExpansions)
-            {
-                bool isPlaylist = false;
-                juce::StringArray entryUrls;
-                juce::String expandError;
-                if (runExpand (item.url, isPlaylist, entryUrls, expandError))
-                {
-                    if (isPlaylist && ! entryUrls.isEmpty())
-                    {
-                        ++expansions;
-                        for (int entryIndex = entryUrls.size() - 1; entryIndex >= 0; --entryIndex)
-                        {
-                            if (processed + (int) pending.size() >= maxQueueItems)
-                                break;
-                            pending.push_front ({ entryUrls[entryIndex], true });
-                        }
-                        continue;
-                    }
-
-                    if (! entryUrls.isEmpty())
-                        item.url = entryUrls[0];
-                }
-            }
-
-            ++processed;
-            const auto displayUrl = item.url.length() > 60 ? item.url.substring (0, 57) + "..." : item.url;
-            const auto totalKnown = processed + (int) pending.size();
-            juce::MessageManager::callAsync ([safeThis, processed, totalKnown, displayUrl]()
+            const auto url = urls[index];
+            const auto displayUrl = url.length() > 60 ? url.substring (0, 57) + "..." : url;
+            const auto processed = index + 1;
+            juce::MessageManager::callAsync ([safeThis, processed, total, displayUrl]()
             {
                 if (safeThis == nullptr)
                     return;
-                safeThis->statusLabel.setText (Strings::tr ("Importing ") + juce::String (processed) + "/" + juce::String (totalKnown)
+                safeThis->statusLabel.setText (Strings::tr ("Importing ") + juce::String (processed) + "/" + juce::String (total)
                                                    + ": " + displayUrl,
                                                juce::dontSendNotification);
             });
 
             juce::String error;
-            const auto file = runOne (item.url, error);
+            const auto file = runOne (url, error);
             if (file.isNotEmpty())
                 downloaded.add (file);
             else
@@ -2895,34 +3087,43 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
 
         juce::MessageManager::callAsync ([safeThis, downloaded, failures, cancelled]() mutable
         {
-            if (safeThis == nullptr)
-                return;
-
-            safeThis->urlImportInProgress = false;
-            safeThis->urlImportCancelToken = nullptr;
-            safeThis->importLinkButton.setButtonText (Strings::tr ("Import Link"));
-
-            if (downloaded.isEmpty())
-            {
-                const auto detail = failures.isEmpty()
-                                        ? Strings::tr ("no files were downloaded")
-                                        : failures.joinIntoString ("; ").substring (0, 240);
-                safeThis->statusLabel.setText (Strings::tr ("Import failed: ") + detail,
-                                               juce::dontSendNotification);
-                return;
-            }
-
-            const juce::File first (downloaded[0]);
-            juce::String summary = cancelled ? Strings::tr ("Import cancelled. ") : juce::String();
-            summary << Strings::tr ("Imported ") << downloaded.size() << Strings::tr (" file(s)");
-            if (! failures.isEmpty())
-                summary << Strings::tr (", failed: ") << failures.size();
-            summary << (downloaded.size() > 1 ? Strings::tr (". Starting with: ") : ": ") << first.getFileName();
-            safeThis->statusLabel.setText (summary, juce::dontSendNotification);
-            safeThis->audioProcessor.setSelectedInputFile (first);
-            safeThis->showSplitConfigurationDialog();
+            if (safeThis != nullptr)
+                safeThis->finishUrlImport (downloaded, failures, cancelled);
         });
     }).detach();
+}
+
+void GuitarStemSplitAudioProcessorEditor::finishUrlImport (const juce::StringArray& downloaded,
+                                                           const juce::StringArray& failures,
+                                                           bool cancelled)
+{
+    urlImportInProgress = false;
+    urlImportCancelToken = nullptr;
+    importLinkButton.setButtonText (Strings::tr ("Import Link"));
+
+    if (downloaded.isEmpty())
+    {
+        if (cancelled)
+        {
+            statusLabel.setText (Strings::tr ("Import cancelled. "), juce::dontSendNotification);
+            return;
+        }
+        const auto detail = failures.isEmpty()
+                                ? Strings::tr ("no files were downloaded")
+                                : failures.joinIntoString ("; ").substring (0, 240);
+        statusLabel.setText (Strings::tr ("Import failed: ") + detail, juce::dontSendNotification);
+        return;
+    }
+
+    const juce::File first (downloaded[0]);
+    juce::String summary = cancelled ? Strings::tr ("Import cancelled. ") : juce::String();
+    summary << Strings::tr ("Imported ") << downloaded.size() << Strings::tr (" file(s)");
+    if (! failures.isEmpty())
+        summary << Strings::tr (", failed: ") << failures.size();
+    summary << (downloaded.size() > 1 ? Strings::tr (". Starting with: ") : ": ") << first.getFileName();
+    statusLabel.setText (summary, juce::dontSendNotification);
+    audioProcessor.setSelectedInputFile (first);
+    showSplitConfigurationDialog();
 }
 
 void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String& query,
@@ -3023,6 +3224,7 @@ void GuitarStemSplitAudioProcessorEditor::startPreviewPlayback()
     {
         metronomeSource.setTempo (activeMetronomeBpm);
         metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+        metronomeSource.setBeatGroupPattern (activeBeatGroups);
         metronomeSource.reset (startPosition);
         metronomeSource.start();
     }
@@ -3040,10 +3242,13 @@ void GuitarStemSplitAudioProcessorEditor::beginCountIn()
     countInPending = true;
     metronomeSource.setTempo (activeMetronomeBpm);
     metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    metronomeSource.setBeatGroupPattern (activeBeatGroups);
     metronomeSource.reset (juce::jmax (0.0, activeBeatOffsetSeconds - 0.001));
     metronomeSource.start();
-    countInEndAtMs = juce::Time::getMillisecondCounterHiRes()
-                     + juce::roundToInt (4.0 * 60.0 / activeMetronomeBpm * 1000.0);
+    // One full pattern cycle (a bar of the grouped meter) before playback.
+    const auto countInBeats = (double) juce::jmax (1, metronomeSource.getTotalPatternBeats());
+    countInEndAtMs = (juce::uint32) juce::roundToInt (
+        juce::Time::getMillisecondCounterHiRes() + countInBeats * 60.0 / activeMetronomeBpm * 1000.0);
     transportStatusLabel.setText (Strings::tr ("Count-in..."), juce::dontSendNotification);
     refreshTransportButtons();
     refreshPreviewState();
@@ -3065,6 +3270,7 @@ void GuitarStemSplitAudioProcessorEditor::syncMetronomeToPlaybackState()
     {
         metronomeSource.setTempo (activeMetronomeBpm);
         metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+        metronomeSource.setBeatGroupPattern (activeBeatGroups);
         if (! metronomeSource.isPlaying())
             metronomeSource.start();
     }
@@ -3145,6 +3351,9 @@ bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow()
         state->setProperty ("bpm", juce::var (activeMetronomeBpm));
     if (activeBeatOffsetSeconds != 0.0)
         state->setProperty ("beat_offset_seconds", juce::var (activeBeatOffsetSeconds));
+    const auto beatPattern = formatBeatGroupPattern (activeBeatGroups);
+    if (beatPattern != "4")
+        state->setProperty ("beat_pattern", juce::var (beatPattern));
 
     const auto stateFile = getApplicationSupportStateDirectory().getChildFile ("workspace-state.json");
     stateFile.getParentDirectory().createDirectory();
@@ -3238,8 +3447,16 @@ void GuitarStemSplitAudioProcessorEditor::applyWorkspaceStateForActiveTrack()
     const auto beatOffset = state->getProperty ("beat_offset_seconds");
     if (beatOffset.isDouble() && std::abs ((double) beatOffset) <= 2.0)
         activeBeatOffsetSeconds = (double) beatOffset;
+    const auto beatPattern = state->getProperty ("beat_pattern").toString().trim();
+    if (beatPattern.isNotEmpty())
+    {
+        const auto parsedGroups = parseBeatGroupPatternText (beatPattern);
+        if (! parsedGroups.empty())
+            activeBeatGroups = parsedGroups;
+    }
     metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
     metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
+    metronomeSource.setBeatGroupPattern (activeBeatGroups);
     refreshMetronomeControls();
     refreshTempoEditors();
 
