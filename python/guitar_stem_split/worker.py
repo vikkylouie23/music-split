@@ -220,6 +220,8 @@ class PipelineServer:
                         snapshot["running"] = bool(status.get("running", False))
                         snapshot["finished"] = bool(status.get("finished", False))
                         snapshot["failed"] = bool(status.get("failed", False))
+                        if status.get("updated_at"):
+                            snapshot["updated_at"] = float(status["updated_at"])
                         if status.get("error"):
                             snapshot["error"] = str(status["error"])
                     self._send(200, snapshot)
@@ -295,6 +297,13 @@ class PipelineServer:
                 job.message = traceback.format_exc(limit=5)
             finally:
                 job.updated_at = time.time()
+                # Drop the cancel marker so finished jobs leave nothing behind.
+                cancel_marker = self.jobs_dir / f"{job.id}.status.json.cancel"
+                if cancel_marker.exists():
+                    try:
+                        cancel_marker.unlink()
+                    except OSError:
+                        pass
                 self._queue.task_done()
 
 

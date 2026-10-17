@@ -2987,7 +2987,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
         }
 
         juce::MessageManager::callAsync ([safeThis, directUrls, previewEntries, cancelled, format,
-                                          cookiesFromBrowser, cancelToken]() mutable
+                                          cookiesFromBrowser]() mutable
         {
             if (safeThis == nullptr)
                 return;
@@ -3000,7 +3000,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
 
             if (previewEntries.empty())
             {
-                safeThis->runUrlImportDownloads (directUrls, format, cookiesFromBrowser, cancelToken);
+                safeThis->runUrlImportDownloads (directUrls, format, cookiesFromBrowser);
                 return;
             }
 
@@ -3010,14 +3010,14 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
                 dialogEntries.push_back ({ entry.url, entry.title, entry.uploader });
 
             auto dialog = std::make_unique<PlaylistPreviewDialog> (std::move (dialogEntries));
-            dialog->onImport = [safeThis, directUrls, format, cookiesFromBrowser, cancelToken]
+            dialog->onImport = [safeThis, directUrls, format, cookiesFromBrowser]
                                (const juce::StringArray& selectedUrls) mutable
             {
                 if (safeThis == nullptr)
                     return;
                 auto allUrls = directUrls;
                 allUrls.addArray (selectedUrls);
-                safeThis->runUrlImportDownloads (allUrls, format, cookiesFromBrowser, cancelToken);
+                safeThis->runUrlImportDownloads (allUrls, format, cookiesFromBrowser);
             };
             dialog->onCancel = [safeThis]
             {
@@ -3041,14 +3041,18 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
 
 void GuitarStemSplitAudioProcessorEditor::runUrlImportDownloads (const juce::StringArray& urls,
                                                                  const juce::String& format,
-                                                                 const juce::String& cookiesFromBrowser,
-                                                                 std::shared_ptr<std::atomic<bool>> cancelToken)
+                                                                 const juce::String& cookiesFromBrowser)
 {
     if (urls.isEmpty())
     {
         finishUrlImport ({}, {}, false);
         return;
     }
+
+    // Always mint a fresh token: a user cancel during the expansion phase or
+    // the preview dialog must not poison the download run that follows.
+    urlImportCancelToken = std::make_shared<std::atomic<bool>> (false);
+    const auto cancelToken = urlImportCancelToken;
 
     const auto runtime = resolvePreviewStretchRuntime();
     const auto outputDir = getApplicationSupportStateDirectory().getChildFile ("imports");

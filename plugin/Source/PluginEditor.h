@@ -200,8 +200,7 @@ private:
                          const juce::String& cookiesFromBrowser);
     void runUrlImportDownloads (const juce::StringArray& urls,
                                 const juce::String& format,
-                                const juce::String& cookiesFromBrowser,
-                                std::shared_ptr<std::atomic<bool>> cancelToken);
+                                const juce::String& cookiesFromBrowser);
     void finishUrlImport (const juce::StringArray& downloaded,
                           const juce::StringArray& failures,
                           bool cancelled);

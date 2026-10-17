@@ -209,6 +209,12 @@ bool WaveformOverview::keyPressed (const juce::KeyPress& key)
 
     if (keyCode == juce::KeyPress::escapeKey)
     {
+        if (beatGridDragActive)
+        {
+            beatGridDragActive = false;
+            repaint();
+            return true;
+        }
         keyboardLoopAnchorSeconds.reset();
         clearLoopRegion();
         if (onLoopRegionChanged != nullptr)

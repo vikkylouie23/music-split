@@ -1,5 +1,14 @@
 # Changelog
 
+## review-fixes-2026-10-18
+
+- Review pass over the beat-grid / import-preview / daemon / responsiveness changes; four fixes:
+  - Import cancel-token poisoning: cancelling during expansion or the playlist dialog and then confirming the download used to carry the already-set cancel flag, so the run bailed out after the first item. Downloads now always mint a fresh token.
+  - Daemon jobs had no stall watchdog (the direct path had one): job snapshots now carry the pipeline status timestamp and a 30-minute watchdog fails the job — active only while running (a long-queued job legitimately waits behind another) and reset on the queued→running transition.
+  - The worker left `<job>.status.json.cancel` markers behind after cancelled jobs; they are now removed when the job ends (unit-tested).
+  - Escape now cancels an in-progress Alt-drag on the beat grid instead of only clearing the loop.
+- Verified during review: JUCE `CriticalSection` is recursive (pthread `PTHREAD_MUTEX_RECURSIVE`), so the daemon shutdown re-entry under a held lock is safe; cooperative cancellation on a real running job lands in `cancelled` within ~2 s; the daemon-mode empty `status.statusFile` is never read by the UI.
+
 ## layout-tap-daemon-tuning-2026-10-18
 
 - Transport card layout: 「Reveal Exports」/「Open Log」 moved from a dedicated bottom row (which overflowed the card column at the default 1440x900 window) to the right end of the transport button row; the right-hand column now fits cleanly with nothing clipped.

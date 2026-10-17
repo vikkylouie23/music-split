@@ -201,6 +201,7 @@ class PipelineServerTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(snapshot["state"], "cancelled")
         self.assertIsNone(snapshot["error"])
+        self.assertFalse((jobs_dir / f"{job_id}.status.json.cancel").exists(), "cancel marker should be cleaned up")
 
     def test_model_preset_resolution_applied_to_payload(self) -> None:
         from guitar_stem_split.worker import _apply_model_preset

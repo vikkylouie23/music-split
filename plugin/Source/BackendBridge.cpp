@@ -396,11 +396,38 @@ void BackendBridge::pollDaemonJob()
         return;
 
     const auto state = object->getProperty ("state").toString();
+    const auto wasRunning = status.running;
     status.phase = object->getProperty ("phase").toString();
     status.message = object->getProperty ("message").toString();
     status.progress = (double) object->getProperty ("progress");
     status.updatedAt = (double) object->getProperty ("updated_at");
-    lastActivityMs = juce::Time::getMillisecondCounter();
+    // The snapshot's updated_at mirrors the pipeline status file, so a stalled
+    // pipeline shows up as a frozen timestamp; mirror the direct path's
+    // watchdog on it.
+    if (status.updatedAt > 0.0 && std::abs (status.updatedAt - lastObservedStatusUpdate) > 0.0001)
+    {
+        lastObservedStatusUpdate = status.updatedAt;
+        lastActivityMs = juce::Time::getMillisecondCounter();
+    }
+
+    // Only running jobs can stall; a queued job may legitimately wait a long
+    // time behind another task on the shared daemon worker.
+    if (state == "running" && juce::Time::getMillisecondCounter() - lastActivityMs > backendStallTimeoutMs)
+    {
+        appendToSessionLog ("Watchdog: daemon job stopped reporting progress; giving up.");
+        requestDaemonJobCancel();
+        status.phase = "error";
+        status.message = "Separation timed out.";
+        status.error = "The backend stopped reporting progress for over 30 minutes and was cancelled. "
+                       "Check the session log, then retry the job.";
+        status.running = false;
+        status.finished = true;
+        status.failed = true;
+        daemonJobId.clear();
+        stopTimer();
+        publishStatus();
+        return;
+    }
 
     if (state == "done")
     {
@@ -459,6 +486,10 @@ void BackendBridge::pollDaemonJob()
     }
 
     status.running = true;
+    // A job that sat queued for a long time would otherwise trip the stall
+    // watchdog on its first running poll.
+    if (! wasRunning)
+        lastActivityMs = juce::Time::getMillisecondCounter();
     publishStatus();
 }
 
