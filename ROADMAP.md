@@ -64,17 +64,49 @@
 - 节拍器在播放与数拍中均遵循偏移（烟测：120 BPM + 250ms 偏移，首个点击落在 0.244s）。
 - BPM/偏移随 workspace 状态按歌曲持久化。
 
+### 2026-10-18 · 拍格进阶 + 导入展开前预览（`54de24c`）
+
+- 拍组：`Group` 输入支持 `3+2+2` 等分组（三档重音：小节头/组头/普通拍），数拍长度为一个完整拍组循环，随 workspace 持久化。
+- 可视化拍格：波形叠加拍格（普通拍白脚/组头青线/小节头全长线，缩放自动降级），**Alt 拖动** 1ms 步进对齐 offset。
+- 修复节拍器在拍点恰逢音频块边界时丢拍的 bug（offset=0 从头播放的第一拍最易触发）。
+- 导入两阶段：所有链接先统一展开，歌单/合集/多 P 弹出勾选对话框后再下载；单曲直链无感。
+- 附带修复 transport 卡内容越界卡片底边约 16px 的历史布局问题。
+
+### 2026-10-18 · 卡顿修复（`2a0e49e`）
+
+- CLI 惰性导入：`__init__`/`cli.py` 不再顶层加载 torch 栈，workspace-state 等轻命令从 ~1.4s 降到 ~45ms——此前每次 workspace 保存都在主线程同步冻住约 1.4 秒（切歌约 2.8 秒）。
+- workspace 保存移到后台线程（唯一临时文件防覆盖）；退出走同步路径并等在途保存。
+- 空闲时编辑器定时器 60Hz→15Hz，播放/数拍恢复 60Hz；节拍器 pattern setter 未变化时短路。
+
+### 2026-10-18 · daemon 接线（`d50d63f`）
+
+- 分离任务自动走常驻 daemon：健康检查 → 自动拉起 → HTTP 提交/轮询；任何失败透明回退逐任务进程（`GSS_DISABLE_DAEMON=1` 强制旧路径）。
+- 协作取消：`POST /jobs/<id>/cancel` 落标记文件，pipeline 在 Demucs 分块/各阶段边界检查并中止（实测真任务 2 秒内取消）；取消不杀 daemon。
+- 实测（90s 音频、stems-only、MPS）：冷 34.7s → 热 29.4s；权重加载约 5s/会话一次性，推理占大头——收益为每任务数秒级。
+- app 退出时 daemon 随之终止，不留驻留进程。
+
+### 2026-10-18 · 收尾打磨 + AU 验证（`bf699a4`）
+
+- 「打开导出目录/打开日志」挪进 transport 卡顶行，1440x900 右栏完整无裁剪。
+- BPM 旁新增「点按」按钮（最近 6 次点击平均，2.5s 重置窗口）。
+- `auval -v aufx Gss1 Open` 全项通过（各采样率渲染/参数调度/MIDI）；签名/公证待 Apple Developer 身份。
+- 本机补齐 `htdemucs_6s` 权重（此前仅有 4 源 htdemucs，与 6 轨配置不匹配会越界失败）。
+
+### 2026-10-18 · review 修复（`9b0d358`）
+
+- 导入取消令牌毒化：取消后再确认下载不再首个条目即假取消（下载始终铸造新令牌）。
+- daemon 轮询补 30 分钟 stall 看门狗（仅 running 计时，queued→running 转换重置）；worker 结束后清理 cancel 标记；Escape 可中止拍格拖动。
+- 复核确认：JUCE CriticalSection 为递归锁（shutdown 重入安全）。
+
 ## In flight / Next
 
-按竞品分析的 P2 清单排：
-
-1. **拍格编辑（进阶）**：BPM/偏移手动覆盖已上线；剩余自定义拍组（3+2+2）与可视化拍格拖动。
-2. **插件形态发布**（暂缓）：VST3/AU 已能构建，待补签名、公证与 Logic/Ableton 冒烟验证。
-3. **导入细节**：歌单展开已有上限保护；后续可加"展开前预览勾选"与进度细粒度。
-4. **运营模板**：ROADMAP 与"诚实对比"表已上线；待办 Release Note 点名致谢与社区渠道。
+1. **插件形态发布**：VST3/AU 已构建且 `auval` 通过；剩余签名/公证（需 Apple Developer 身份）与 Logic/Ableton 宿主内人工冒烟。
+2. **运营模板**：待正式发布节奏确定后补 Release Note 点名致谢与社区渠道。
+3. **可选打磨**：拍格吸附到循环点、拍组预设下拉（3+2+2 / 2+2+3 / 3+3 等常见奇拍）、无效拍组输入的即时反馈。
 
 ## 发布流程
 
 - Python 侧：`zsh scripts/run_tests.sh` 全绿后才允许提交；模型权重按 `models/model_checksums.json` 校验。
 - C++ 侧：`cmake --build plugin_build --config Release` 后必须通过 `gss_realtime_stretch_smoke`、`gss_metronome_smoke`、`gss_preview_smoke` 与 `gss_ui_snapshot`。
+- AU 侧（发布前）：组件拷入 `~/Library/Audio/Plug-Ins/Components/` 后 `auval -v aufx Gss1 Open` 须 PASS。
 - 版本从 git tag 派生；checkpoint commit 与 CHANGELOG 条目一一对应。

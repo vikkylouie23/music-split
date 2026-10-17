@@ -7,10 +7,13 @@
 - Offline-first standalone workflow built with JUCE
 - 6-stem extraction with HTDemucs
 - Optional second-stage guitar split using a bundled local checkpoint or the MVSep API
-- Source waveform preview with click-to-seek and drag-to-loop interaction
+- Separations run through a persistent local daemon, so model weights load once per session and every later job skips the cold start
+- Source waveform preview with click-to-seek, drag-to-loop, and a beat-grid overlay you can Alt-drag into alignment
+- Metronome with manual BPM (or tap tempo), beat grouping such as `3+2+2`, and one-bar count-in
 - Stem monitoring, solo/mute, and realtime pitch-preserved preview speed switching
 - Standalone preview path that respects both output gain and bypass
 - Input workflow tuned for common song formats, including `.wav`, `.mp3`, `.flac`, and `.m4a`
+- In-app YouTube/Bilibili search and a multi-link import queue; playlists and multi-P videos expand into a checkbox preview before anything downloads
 - Per-stem colour coding across waveforms, lanes, and solo states
 - Bundled Inter typography and vector icon transport controls, rendered identically on every machine
 
@@ -68,6 +71,14 @@ The competitive roadmap in [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md) is
 - **Separation quality (P0).** Benchmarked `htdemucs` / `becruily` / local BandSplit lead-rhythm (`scripts/benchmark_guitar.py`, [BENCHMARK.md](BENCHMARK.md)); optional `--guitar-stem-model becruily`; SHA-256-pinned models with [MODEL_LICENSES.md](models/MODEL_LICENSES.md); persistent daemon (`guitar-stem-split serve`) reusing loaded weights.
 - **Practice workflow (P1).** Offline practice packages with a single-file HTML player; dual-guitar L/R split; per-song workspace state; transpose (±12 semitones); click track with one-bar count-in; manual BPM and beat-offset correction, beat grouping (`3+2+2`), and a visual beat grid on the waveform that can be Alt-dragged into alignment.
 - **Import & polish (P2).** In-app YouTube/Bilibili search and multi-link queue with playlist/multi-P expansion, b23.tv resolution and optional browser cookies; English/Chinese UI (static and status strings); Standalone + VST3 + AU build targets; honest comparison and a public [ROADMAP.md](ROADMAP.md).
+
+Beyond P2, the October 18 wave shipped:
+
+- **Beat-grid practice tools** (`54de24c`): beat grouping with three accent levels, a waveform beat-grid overlay with Alt-drag offset scrubbing, and per-song persistence of BPM/offset/grouping.
+- **Playlist import preview** (`54de24c`): expanded playlist/multi-P entries open a checkbox selection dialog before any download starts.
+- **Responsiveness** (`2a0e49e`): lightweight CLI commands dropped from ~1.4 s to ~45 ms (lazy heavy imports), workspace saves moved off the message thread, idle timer downclocked to 15 Hz.
+- **Daemon wiring** (`d50d63f`): the app submits separations to the persistent daemon with cooperative cancellation and automatic fallback to per-job processes.
+- **Polish + validation** (`bf699a4`, `9b0d358`): tap tempo, transport layout fix, cold/warm daemon timing measured, and Apple's `auval` passes for the AU.
 
 Remaining work, verification commands, and known constraints are in [HANDOFF.md](HANDOFF.md).
 
