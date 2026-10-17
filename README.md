@@ -61,6 +61,16 @@ An honest comparison, in the spirit of StemDeck's own table — where this proje
 
 Where the alternatives win: StemDeck is more polished and bundles lyrics, sections and 11 languages; commercial services separate faster on any hardware and need no setup. This project bets on guitar-specific separation quality and a native macOS practice workflow.
 
+## Project Status (October 2026)
+
+The competitive roadmap in [COMPETITIVE_ANALYSIS.md](COMPETITIVE_ANALYSIS.md) is implemented through P2, except the intentionally parked plugin-release work:
+
+- **Separation quality (P0).** Benchmarked `htdemucs` / `becruily` / local BandSplit lead-rhythm (`scripts/benchmark_guitar.py`, [BENCHMARK.md](BENCHMARK.md)); optional `--guitar-stem-model becruily`; SHA-256-pinned models with [MODEL_LICENSES.md](models/MODEL_LICENSES.md); persistent daemon (`guitar-stem-split serve`) reusing loaded weights.
+- **Practice workflow (P1).** Offline practice packages with a single-file HTML player; dual-guitar L/R split; per-song workspace state; transpose (±12 semitones); click track with one-bar count-in; manual BPM and beat-offset correction.
+- **Import & polish (P2).** In-app YouTube/Bilibili search and multi-link queue with playlist/multi-P expansion, b23.tv resolution and optional browser cookies; English/Chinese UI (static and status strings); Standalone + VST3 + AU build targets; honest comparison and a public [ROADMAP.md](ROADMAP.md).
+
+Remaining work, verification commands, and known constraints are in [HANDOFF.md](HANDOFF.md).
+
 ## Standalone Workflow
 
 The standalone app is the primary development target on this branch.

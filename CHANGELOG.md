@@ -1,5 +1,9 @@
 # Changelog
 
+## docs-2026-10-18
+
+- README gains a Project Status section summarizing the P0/P1/P2 work; added HANDOFF.md with remaining tasks, key files, verification commands and environment caveats for the next maintainer.
+
 ## competitive-p2-beatgrid-lite-2026-10-16
 
 - Manual tempo/offset: the transport now has BPM and Offset (ms) fields; typed values override the detected BPM and shift the click grid, so a drifting detected tempo can be corrected by hand.
