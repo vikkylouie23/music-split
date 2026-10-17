@@ -213,7 +213,9 @@ private:
     void finishCountInAndPlay();
     void syncMetronomeToPlaybackState();
     void applyWorkspaceStateForActiveTrack();
-    bool saveWorkspaceStateNow();
+    // Saves workspace state; async by default (background thread), synchronous
+    // for shutdown so the final snapshot is guaranteed to land.
+    bool saveWorkspaceStateNow (bool synchronous = false);
     juce::String runWorkspaceStateCommand (const juce::StringArray& args,
                                            juce::String& stdOut,
                                            juce::String& stdErr);
@@ -421,6 +423,7 @@ private:
     double masterTimelineAnchorSeconds = 0.0;
     double masterTimelineAnchorTimestampMs = 0.0;
     EditorTab activeTab = EditorTab::separation;
+    int currentTimerHz = 60;
     juce::File lastPreviewFile;
     juce::File loadedManifestFile;
     juce::Time loadedManifestModified;

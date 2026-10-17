@@ -90,6 +90,9 @@ cmake --build plugin_build --config Release -j 8
 - **许可**：becruily 吉他权重仅非商用（作者口头声明，无正式许可）；商业化前必须替换或取得授权。
 - **MVSep**：需要 token 才能用云分离；本地默认路径不消耗额度。
 - **i18n 约定**：后端状态消息保持英文协议，翻译只在 C++ 显示层做；新增后端消息时需在 `translateBackendMessage` 加规则（或保持英文回退）；新增静态 UI 文案要在 `Strings.cpp` 的 `chineseByEnglish` 表补映射。
+- **CLI 惰性导入约定**：`guitar_stem_split/__init__.py` 与 `cli.py` 不得在顶层 import `pipeline`（torch 全家）或 `mvsep_api`——轻命令（workspace-state / expand-url / search-urls / import-url）靠这个把启动从 1.4s 压到 ~45ms。新增重依赖命令时在命令分支内 import。
+- **workspace 保存线程模型**：`saveWorkspaceStateNow()` 默认后台线程执行（每次保存用唯一临时 state 文件），析构走同步路径并先等在途异步保存结束（上限 3s），保证最终快照不被旧快照覆盖。
+- **定时器频率**：编辑器 Timer 空闲 15Hz、播放/数拍 60Hz（`timerCallback` 开头按 `previewPlaybackActive || countInPending` 切换）；改动播放状态相关逻辑时注意保持这个不变量。
 - **快照工具的确定性**：编辑器构造时会从本机曲库恢复上次选中曲目（波形/时长会随机器变化）；`gss_ui_snapshot` 已强制换回 30s 合成波形，改动快照逻辑时注意保持。
 - **导入输出目录**：app 导入的文件落在 `~/Library/Application Support/Guitar Stem Split/imports/`。
 - **提交约定**：每个迭代打 checkpoint commit + 更新 `CHANGELOG.md`；C++ 改动后跑烟测与 UI 快照。

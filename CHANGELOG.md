@@ -1,5 +1,12 @@
 # Changelog
 
+## ui-responsiveness-2026-10-18
+
+- UI stalls fixed: `workspace-state` (and every lightweight CLI command) no longer imports the torch stack — `python/guitar_stem_split/__init__.py` now exposes `run_pipeline` lazily and `cli.py` imports `pipeline` / `mvsep_api` inside the commands that need them. The app's workspace save/load helper dropped from ~1.4 s to ~45 ms per invocation, which used to freeze the message thread on stop, song switch and the 1.5 s debounce after any workspace change.
+- Workspace saves now run on a background thread (unique temp state file per save); shutdown keeps a synchronous save that first waits for in-flight async saves so an older snapshot cannot land after the final one.
+- Idle CPU: the editor timer drops from 60 Hz to 15 Hz when nothing is playing or counting in, and returns to 60 Hz for smooth playheads during playback/count-in.
+- `MetronomeAudioSource::setBeatGroupPattern` short-circuits when the pattern is unchanged, so the 60 Hz sync tick no longer takes the audio lock and allocates every frame.
+
 ## beatgrid-groups-import-preview-2026-10-18
 
 - Beat groups: the transport gains a `Group` field next to BPM/Offset accepting patterns like `4` or `3+2+2`; beats stay evenly spaced while each group start is accented and the cycle start is a downbeat (three audible click levels). Count-in now spans one full pattern cycle, and the pattern persists per song (`beat_pattern` in workspace state).

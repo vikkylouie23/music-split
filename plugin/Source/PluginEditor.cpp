@@ -148,6 +148,45 @@ PreviewStretchRuntime resolvePreviewStretchRuntime()
     return runtime;
 }
 
+// Runs `python -m guitar_stem_split <moduleArgs...>` and captures stdout/stderr.
+// Free of editor state so background threads can call it safely.
+std::atomic<int> activeWorkspaceSaves { 0 };
+
+juce::String runPythonModuleCommand (const juce::StringArray& moduleArgs,
+                                     juce::String& stdOut,
+                                     juce::String& stdErr)
+{
+    const auto runtime = resolvePreviewStretchRuntime();
+
+    juce::StringArray cmd;
+    juce::StringArray pythonPathEntries;
+    pythonPathEntries.add (runtime.pythonRoot.getFullPathName());
+    if (runtime.sitePackages.isDirectory())
+        pythonPathEntries.add (runtime.sitePackages.getFullPathName());
+
+    cmd.add ("/usr/bin/env");
+    cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
+    cmd.add (runtime.pythonExecutable.getFullPathName());
+    cmd.add ("-m");
+    cmd.add ("guitar_stem_split");
+    cmd.addArray (moduleArgs);
+
+    juce::ChildProcess process;
+    if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        return "Unable to start the python helper command.";
+
+    process.waitForProcessToFinish (5000);
+    const auto output = process.readAllProcessOutput();
+    const auto exitCode = process.getExitCode();
+
+    if (exitCode == 0)
+        stdOut = output;
+    else
+        stdErr = output.isNotEmpty() ? output : "the python helper command failed.";
+
+    return {};
+}
+
 juce::File getPreviewCacheDirectory()
 {
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
@@ -1323,7 +1362,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
 
 GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
 {
-    saveWorkspaceStateNow();
+    saveWorkspaceStateNow (true);
     audioProcessor.getBackendBridge().removeListener (this);
     previewPlayer.setSource (nullptr);
     clearStandalonePreviewFile();
@@ -1703,6 +1742,16 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
 {
     if (! standaloneWindowConfigured)
         configureStandaloneWindow();
+
+    // Full rate only while something actually animates; idle polling runs at
+    // 15 Hz to keep the UI responsive without burning CPU.
+    const auto needsFullRate = previewPlaybackActive || countInPending;
+    const auto desiredTimerHz = needsFullRate ? 60 : 15;
+    if (desiredTimerHz != currentTimerHz)
+    {
+        currentTimerHz = desiredTimerHz;
+        startTimerHz (desiredTimerHz);
+    }
 
     const auto now = juce::Time::getMillisecondCounter();
     if (countInPending && countInEndAtMs != 0 && now >= countInEndAtMs)
@@ -3284,39 +3333,14 @@ juce::String GuitarStemSplitAudioProcessorEditor::runWorkspaceStateCommand (cons
                                                                             juce::String& stdOut,
                                                                             juce::String& stdErr)
 {
-    const auto runtime = resolvePreviewStretchRuntime();
-
-    juce::StringArray cmd;
-    juce::StringArray pythonPathEntries;
-    pythonPathEntries.add (runtime.pythonRoot.getFullPathName());
-    if (runtime.sitePackages.isDirectory())
-        pythonPathEntries.add (runtime.sitePackages.getFullPathName());
-
-    cmd.add ("/usr/bin/env");
-    cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
-    cmd.add (runtime.pythonExecutable.getFullPathName());
-    cmd.add ("-m");
-    cmd.add ("guitar_stem_split");
-    cmd.add ("workspace-state");
-    cmd.addArray (args);
-
-    juce::ChildProcess process;
-    if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
-        return "Unable to start workspace-state command.";
-
-    process.waitForProcessToFinish (5000);
-    const auto output = process.readAllProcessOutput();
-    const auto exitCode = process.getExitCode();
-
-    if (exitCode == 0)
-        stdOut = output;
-    else
-        stdErr = output.isNotEmpty() ? output : "workspace-state command failed.";
-
-    return {};
+    juce::StringArray moduleArgs;
+    moduleArgs.add ("workspace-state");
+    moduleArgs.addArray (args);
+    const auto error = runPythonModuleCommand (moduleArgs, stdOut, stdErr);
+    return error.replace ("python helper", "workspace-state");
 }
 
-bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow()
+bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow (bool synchronous)
 {
     if (! activeTrackMetadata.has_value())
         return false;
@@ -3355,16 +3379,58 @@ bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow()
     if (beatPattern != "4")
         state->setProperty ("beat_pattern", juce::var (beatPattern));
 
-    const auto stateFile = getApplicationSupportStateDirectory().getChildFile ("workspace-state.json");
-    stateFile.getParentDirectory().createDirectory();
-    stateFile.replaceWithText (juce::JSON::toString (juce::var (state.get()), false));
-
-    juce::String stdOut, stdErr;
-    runWorkspaceStateCommand ({ "save", "--entry", entryKey, "--state-file", stateFile.getFullPathName() },
-                              stdOut, stdErr);
+    const auto stateJson = juce::JSON::toString (juce::var (state.get()), false);
     workspaceDirty = false;
     lastWorkspaceSaveAtMs = juce::Time::getMillisecondCounter();
-    return stdErr.isEmpty();
+
+    if (synchronous)
+    {
+        // Let any in-flight async save finish first so its older snapshot
+        // cannot land in history.json after this one.
+        const auto waitDeadlineMs = juce::Time::getMillisecondCounter() + 3000u;
+        while (activeWorkspaceSaves.load() > 0 && juce::Time::getMillisecondCounter() < waitDeadlineMs)
+            juce::Thread::sleep (10);
+
+        const auto stateFile = getApplicationSupportStateDirectory().getChildFile ("workspace-state.json");
+        stateFile.getParentDirectory().createDirectory();
+        stateFile.replaceWithText (stateJson);
+
+        juce::String stdOut, stdErr;
+        runWorkspaceStateCommand ({ "save", "--entry", entryKey, "--state-file", stateFile.getFullPathName() },
+                                  stdOut, stdErr);
+        return stdErr.isEmpty();
+    }
+
+    // Fire-and-forget: the helper is fast after the lazy-import fix, but even
+    // ~100 ms must not stall the message thread. Unique file name per save so
+    // overlapping saves cannot clobber each other's state file.
+    static std::atomic<int> saveSerial { 0 };
+    const auto stateFile = getApplicationSupportStateDirectory().getChildFile (
+        "workspace-state-" + juce::String (juce::Time::getMillisecondCounter()) + "-"
+        + juce::String (saveSerial.fetch_add (1)) + ".json");
+    stateFile.getParentDirectory().createDirectory();
+    if (! stateFile.replaceWithText (stateJson))
+        return false;
+
+    const auto stateFilePath = stateFile.getFullPathName();
+    activeWorkspaceSaves.fetch_add (1);
+    std::thread ([stateFilePath, entryKey]()
+    {
+        juce::StringArray moduleArgs;
+        moduleArgs.add ("workspace-state");
+        moduleArgs.add ("save");
+        moduleArgs.add ("--entry");
+        moduleArgs.add (entryKey);
+        moduleArgs.add ("--state-file");
+        moduleArgs.add (stateFilePath);
+
+        juce::String stdOut, stdErr;
+        runPythonModuleCommand (moduleArgs, stdOut, stdErr);
+        juce::File (stateFilePath).deleteFile();
+        activeWorkspaceSaves.fetch_sub (1);
+    }).detach();
+
+    return true;
 }
 
 void GuitarStemSplitAudioProcessorEditor::applyWorkspaceStateForActiveTrack()

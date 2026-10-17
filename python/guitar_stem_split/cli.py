@@ -9,9 +9,11 @@ from pathlib import Path
 from .config import AppConfig, RuntimeOptions
 from .history import append_history_entry, compute_file_md5, history_file, summarize_manifest_exports
 from .logger import SessionLogger
-from .models.mvsep_api import fetch_mvsep_user_info
-from .pipeline import run_pipeline
 from .status import StatusReporter
+
+# Heavy deps (pipeline -> torch stack, mvsep_api -> requests) are imported
+# inside the commands that need them so lightweight commands (workspace-state,
+# expand-url, search-urls) start without paying the model-import cost.
 
 MODEL_PRESET_DEFAULT = "default"
 MODEL_PRESET_MEL_BAND_ROFORMER_GUITAR = "mel-band-roformer-guitar"
@@ -254,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "separate":
+        from .pipeline import run_pipeline
+
         reporter = StatusReporter(args.status_file)
         logger = SessionLogger(args.log_file.resolve() if args.log_file else None)
         reporter.attach_log_file(args.log_file.resolve() if args.log_file else None)
@@ -340,6 +344,8 @@ def main(argv: list[str] | None = None) -> int:
             raise
 
     if args.command == "mvsep-user":
+        from .models.mvsep_api import fetch_mvsep_user_info
+
         config = AppConfig()
         if args.mvsep_token_file is not None:
             config.model.mvsep_api_token_file = args.mvsep_token_file.resolve()

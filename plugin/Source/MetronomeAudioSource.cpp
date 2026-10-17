@@ -210,6 +210,22 @@ void MetronomeAudioSource::setBeatsPerBar (int beatsPerBar)
 
 void MetronomeAudioSource::setBeatGroupPattern (const std::vector<int>& groups)
 {
+    // Called every UI tick while playing; skip the lock+copy when unchanged.
+    // All writers run on the message thread, so this unlocked compare is
+    // consistent; the audio thread only reads these fields under the lock.
+    if ((int) groups.size() == impl->patternGroupCount)
+    {
+        auto identical = true;
+        for (size_t i = 0; i < groups.size(); ++i)
+            if (impl->patternGroups[i] != groups[i])
+            {
+                identical = false;
+                break;
+            }
+        if (identical)
+            return;
+    }
+
     auto normalised = groups;
     const auto total = normaliseBeatGroupPattern (normalised);
 
