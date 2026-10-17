@@ -940,6 +940,16 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
                 applyGroupedStemMuteState (laneIndex, muted);
             workspaceDirty = true;
         };
+        lane->onVolumeChanged = [this, laneIndex] (double newVolume)
+        {
+            if (laneIndex >= (int) stemTrackStates.size())
+                return;
+            auto& state = stemTrackStates[(size_t) laneIndex];
+            state.volume = newVolume;
+            if (state.transport != nullptr)
+                state.transport->setGain ((float) newVolume);
+            workspaceDirty = true;
+        };
         lane->onDragRequested = [this, laneIndex]
         {
             beginGroupedStemDrag (laneIndex);
@@ -1176,6 +1186,23 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         refreshMetronomeControls();
     };
     countInToggle.onClick = [this] { countInEnabled = countInToggle.getToggleState(); };
+
+    clickVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    clickVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    clickVolumeSlider.setRange (0.0, 1.5, 0.01);
+    clickVolumeSlider.setValue (1.0, juce::dontSendNotification);
+    clickVolumeSlider.setTooltip (Strings::tr ("Click volume (0-150%)."));
+    clickVolumeSlider.setColour (juce::Slider::trackColourId, Theme::accentSoft());
+    clickVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.08f));
+    clickVolumeSlider.setColour (juce::Slider::thumbColourId, Theme::accentSoft());
+    clickVolumeSlider.setMouseDragSensitivity (120);
+    clickVolumeSlider.onValueChange = [this]
+    {
+        activeClickVolume = clickVolumeSlider.getValue();
+        metronomeSource.setClickVolume (activeClickVolume);
+        workspaceDirty = true;
+    };
+    addAndMakeVisible (clickVolumeSlider);
 
     chooseInputButton.onClick = [this] { launchInputChooser(); };
     chooseOutputButton.onClick = [this] { launchOutputChooser(); };
@@ -1659,6 +1686,8 @@ void GuitarStemSplitAudioProcessorEditor::resized()
     metronomeToggle.setBounds (transportRow.removeFromLeft (74));
     transportRow.removeFromLeft (8);
     countInToggle.setBounds (transportRow.removeFromLeft (94));
+    transportRow.removeFromLeft (10);
+    clickVolumeSlider.setBounds (transportRow.removeFromLeft (64));
     // Reveal/log actions live at the right edge of the transport row; a
     // dedicated bottom row would overflow the card column at the default
     // window height.
@@ -2108,6 +2137,13 @@ void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata&
     previewTransport.stop();
     stopStemMonitoring();
     previewPlaybackActive = false;
+    activeClickVolume = 1.0;
+    clickVolumeSlider.setValue (1.0, juce::dontSendNotification);
+    metronomeSource.setClickVolume (1.0);
+    for (auto& stemState : stemTrackStates)
+        stemState.volume = 1.0;
+    for (auto* lane : stemLanes)
+        lane->setVolume (1.0);
     masterTimelineSeconds = 0.0;
     masterTimelineAnchorSeconds = 0.0;
     masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
@@ -2158,6 +2194,13 @@ void GuitarStemSplitAudioProcessorEditor::clearTrackPreview()
     previewTransport.stop();
     stopStemMonitoring();
     previewPlaybackActive = false;
+    activeClickVolume = 1.0;
+    clickVolumeSlider.setValue (1.0, juce::dontSendNotification);
+    metronomeSource.setClickVolume (1.0);
+    for (auto& stemState : stemTrackStates)
+        stemState.volume = 1.0;
+    for (auto* lane : stemLanes)
+        lane->setVolume (1.0);
     masterTimelineSeconds = 0.0;
     masterTimelineAnchorSeconds = 0.0;
     masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
@@ -3441,6 +3484,20 @@ bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow (bool synchronou
     }
     state->setProperty ("speed", juce::var (selectedPlaybackRate));
     state->setProperty ("key", juce::var (selectedTransposeSemiTones));
+    auto* volumes = new juce::DynamicObject();
+    auto anyVolume = false;
+    for (const auto& stemState : stemTrackStates)
+    {
+        if (std::abs (stemState.volume - 1.0) > 0.001)
+        {
+            volumes->setProperty (stemState.stemName.toLowerCase(), juce::var (stemState.volume));
+            anyVolume = true;
+        }
+    }
+    if (anyVolume)
+        state->setProperty ("volumes", juce::var (volumes));
+    if (std::abs (activeClickVolume - 1.0) > 0.001)
+        state->setProperty ("click_volume", juce::var (activeClickVolume));
     if (activeMetronomeBpm > 0.0)
         state->setProperty ("bpm", juce::var (activeMetronomeBpm));
     if (activeBeatOffsetSeconds != 0.0)
@@ -3552,6 +3609,29 @@ void GuitarStemSplitAudioProcessorEditor::applyWorkspaceStateForActiveTrack()
 
     applyNames (state->getProperty ("soloed"), true);
     applyNames (state->getProperty ("muted"), false);
+
+    if (auto* volumes = state->getProperty ("volumes").getDynamicObject())
+    {
+        auto* volumesObject = volumes;
+        for (size_t index = 0; index < stemTrackStates.size(); ++index)
+        {
+            const auto key = stemTrackStates[index].stemName.toLowerCase();
+            const auto stored = volumesObject->getProperty (key);
+            if (stored.isDouble() || stored.isInt())
+                stemTrackStates[index].volume = juce::jlimit (0.0, 1.5, (double) stored);
+            if (index < stemLanes.size())
+                stemLanes[(int) index]->setVolume (stemTrackStates[index].volume);
+            if (stemTrackStates[index].transport != nullptr)
+                stemTrackStates[index].transport->setGain ((float) stemTrackStates[index].volume);
+        }
+    }
+    const auto storedClickVolume = state->getProperty ("click_volume");
+    if (storedClickVolume.isDouble() || storedClickVolume.isInt())
+    {
+        activeClickVolume = juce::jlimit (0.0, 1.5, (double) storedClickVolume);
+        clickVolumeSlider.setValue (activeClickVolume, juce::dontSendNotification);
+        metronomeSource.setClickVolume (activeClickVolume);
+    }
 
     const auto loop = state->getProperty ("loop");
     if (loop.isArray() && loop.size() == 2)
@@ -3900,6 +3980,7 @@ bool GuitarStemSplitAudioProcessorEditor::configureStemPlaybackFile (StemTrackSt
 
     auto newReaderSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
     auto newTransport = std::make_unique<juce::AudioTransportSource>();
+    newTransport->setGain ((float) state.volume);
     newTransport->setSource (newReaderSource.get(), previewReadAheadSamples, &previewReadThread,
                              newReaderSource->getAudioFormatReader()->sampleRate);
     newTransport->setPosition (0.0);

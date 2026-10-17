@@ -78,6 +78,7 @@ struct MetronomeAudioSource::Impl
     PositionProvider positionProvider;
     std::atomic<double> tempoBpm { 120.0 };
     std::atomic<double> beatOffsetSeconds { 0.0 };
+    std::atomic<double> clickVolume { 1.0 };
     std::atomic<bool> playing { false };
 
     juce::CriticalSection lock;
@@ -177,9 +178,10 @@ struct MetronomeAudioSource::Impl
             const auto frequency = accentLevel >= 2 ? downbeatFrequency
                                  : accentLevel == 1 ? accentFrequency
                                                     : beatFrequency;
-            const auto gain = accentLevel >= 2 ? downbeatGain
-                             : accentLevel == 1 ? accentGain
-                                                : beatGain;
+            const auto gain = (accentLevel >= 2 ? downbeatGain
+                              : accentLevel == 1 ? accentGain
+                                                 : beatGain)
+                            * (float) clickVolume.load();
             renderClick (*info.buffer, startSample, numSamples, sampleRate, frequency, gain);
         }
 
@@ -250,6 +252,8 @@ int MetronomeAudioSource::getTotalPatternBeats() const
 
 void MetronomeAudioSource::setBeatOffsetSeconds (double offsetSeconds)      { impl->beatOffsetSeconds.store (offsetSeconds); }
 double MetronomeAudioSource::getBeatOffsetSeconds() const noexcept          { return impl->beatOffsetSeconds.load(); }
+void MetronomeAudioSource::setClickVolume (double volume)                   { impl->clickVolume.store (juce::jlimit (0.0, 2.0, volume)); }
+double MetronomeAudioSource::getClickVolume() const noexcept                { return impl->clickVolume.load(); }
 void MetronomeAudioSource::start()                                          { impl->start(); }
 void MetronomeAudioSource::stop()                                           { impl->stop(); }
 bool MetronomeAudioSource::isPlaying() const noexcept                       { return impl->playing.load(); }

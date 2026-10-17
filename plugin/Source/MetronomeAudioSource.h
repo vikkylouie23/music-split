@@ -26,6 +26,9 @@ public:
     int getTotalPatternBeats() const;
     void setBeatOffsetSeconds (double offsetSeconds);
     double getBeatOffsetSeconds() const noexcept;
+    // Scales all click levels (1.0 = default loudness).
+    void setClickVolume (double volume);
+    double getClickVolume() const noexcept;
 
     void start();
     void stop();

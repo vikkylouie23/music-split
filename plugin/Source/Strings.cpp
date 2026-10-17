@@ -112,6 +112,8 @@ const std::unordered_map<std::string, const char*> chineseByEnglish = {
     { "Tap in time with the music to set the tempo.", "跟着音乐点按几下即可测定速度。" },
     { "Common beat-group presets; the field also accepts custom patterns like 2+2+3.",
       "常用拍组预设；输入框也支持自定义，例如 2+2+3。" },
+    { "Stem volume (0-150%).", "分轨音量（0–150%）。" },
+    { "Click volume (0-150%).", "节拍器音量（0–150%）。" },
     { "Choose Song", "选择歌曲" },
     { "Export Folder", "导出文件夹" },
     { "Ultra Clean", "极致干净" },

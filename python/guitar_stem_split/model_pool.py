@@ -73,3 +73,16 @@ class ModelPool:
                 "demucs_models": sorted(self._demucs_models.keys()),
                 "bandsplit_separators": len(self._bandsplit_separators),
             }
+
+    def clear(self) -> int:
+        """Drop all cached models; returns how many were resident.
+
+        Called by the daemon's idle unload so a long-lived practice session does
+        not pin gigabytes of weights in RAM forever; the next job pays the load
+        cost again.
+        """
+        with self._lock:
+            resident = len(self._demucs_models) + len(self._bandsplit_separators)
+            self._demucs_models.clear()
+            self._bandsplit_separators.clear()
+            return resident

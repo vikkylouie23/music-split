@@ -1,4 +1,5 @@
 #include "StemLaneView.h"
+#include "Strings.h"
 #include "Theme.h"
 
 namespace
@@ -118,10 +119,26 @@ StemLaneView::StemLaneView()
     addAndMakeVisible (stemFileLabel);
     addAndMakeVisible (soloButton);
     addAndMakeVisible (muteButton);
+    addAndMakeVisible (volumeSlider);
     addAndMakeVisible (*dragHandle);
     addAndMakeVisible (waveformView);
     soloButton.getProperties().set ("stemMiniButton", true);
     muteButton.getProperties().set ("stemMiniButton", true);
+
+    volumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    volumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    volumeSlider.setRange (0.0, 1.5, 0.01);
+    volumeSlider.setValue (1.0, juce::dontSendNotification);
+    volumeSlider.setTooltip (Strings::tr ("Stem volume (0-150%)."));
+    volumeSlider.setColour (juce::Slider::trackColourId, Theme::accentSoft());
+    volumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colours::white.withAlpha (0.08f));
+    volumeSlider.setColour (juce::Slider::thumbColourId, Theme::accentSoft());
+    volumeSlider.setMouseDragSensitivity (140);
+    volumeSlider.onValueChange = [this]
+    {
+        if (onVolumeChanged != nullptr)
+            onVolumeChanged (volumeSlider.getValue());
+    };
 
     soloButton.onClick = [this]
     {
@@ -174,7 +191,9 @@ void StemLaneView::resized()
     buttonRow.removeFromLeft (controlGap);
     muteButton.setBounds (buttonRow.removeFromLeft (buttonWidth));
     buttonRow.removeFromLeft (controlGap);
-    dragHandle->setBounds (buttonRow.removeFromLeft (buttonWidth));
+    dragHandle->setBounds (buttonRow.removeFromRight (buttonWidth));
+    buttonRow.removeFromRight (controlGap);
+    volumeSlider.setBounds (buttonRow);
 
     waveformView.setBounds (bounds.reduced (0, 2));
 }
@@ -226,6 +245,16 @@ void StemLaneView::mouseDown (const juce::MouseEvent& event)
 {
     if (onSelectionRequested != nullptr)
         onSelectionRequested (event.mods);
+}
+
+void StemLaneView::setVolume (double newVolume)
+{
+    volumeSlider.setValue (juce::jlimit (0.0, 1.5, newVolume), juce::dontSendNotification);
+}
+
+double StemLaneView::getVolume() const noexcept
+{
+    return volumeSlider.getValue();
 }
 
 void StemLaneView::setStemName (juce::String newName)

@@ -270,8 +270,35 @@ class PipelineServer:
         return Handler
 
     def _worker_loop(self) -> None:
+        import os
+        import queue as queue_module
+
+        # Idle unload: a practice session leaves the daemon open for hours;
+        # after this many idle seconds the model weights are released so they
+        # stop pinning RAM. 0 disables. The next job reloads on demand.
+        try:
+            idle_unload_secs = max(0, int(os.environ.get("GSS_DAEMON_IDLE_UNLOAD_SECS", "900")))
+        except ValueError:
+            idle_unload_secs = 900
+        last_busy_at = time.time()
+
         while True:
-            job = self._queue.get()
+            try:
+                job = self._queue.get(timeout=5)
+            except queue_module.Empty:
+                if (
+                    idle_unload_secs > 0
+                    and time.time() - last_busy_at >= idle_unload_secs
+                    and self.pool.stats()["demucs_models"]
+                ):
+                    released = self.pool.clear()
+                    if released:
+                        print(
+                            f"[daemon] idle {idle_unload_secs}s: released {released} cached model(s)",
+                            flush=True,
+                        )
+                continue
+
             try:
                 if job.cancel_requested:
                     job.state = "cancelled"
@@ -297,6 +324,7 @@ class PipelineServer:
                 job.message = traceback.format_exc(limit=5)
             finally:
                 job.updated_at = time.time()
+                last_busy_at = time.time()
                 # Drop the cancel marker so finished jobs leave nothing behind.
                 cancel_marker = self.jobs_dir / f"{job.id}.status.json.cancel"
                 if cancel_marker.exists():

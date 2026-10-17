@@ -24,6 +24,16 @@ class ModelPoolTests(unittest.TestCase):
         self.assertEqual(pool.load_count, 1)
         self.assertEqual(pool.stats()["demucs_models"], ["htdemucs_6s"])
 
+    def test_clear_releases_cached_models(self) -> None:
+        pool = ModelPool()
+        with patch("demucs.pretrained.get_model", return_value=object()):
+            pool.get_demucs_model("htdemucs_6s")
+        self.assertEqual(pool.stats()["demucs_models"], ["htdemucs_6s"])
+        released = pool.clear()
+        self.assertEqual(released, 1)
+        self.assertEqual(pool.stats()["demucs_models"], [])
+        self.assertEqual(pool.clear(), 0)
+
     def test_bandsplit_separator_loaded_once_per_key(self) -> None:
         pool = ModelPool()
         from guitar_stem_split.config import AppConfig, RuntimeOptions

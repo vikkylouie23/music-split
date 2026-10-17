@@ -233,7 +233,9 @@ The standalone app uses this daemon automatically: it starts one on first split,
 submits jobs over HTTP and falls back to a per-job process if the daemon is
 unavailable. Cancel a running job with `POST /jobs/<id>/cancel` (cooperative —
 checked between model chunks). `GSS_DISABLE_DAEMON=1` forces per-job processes,
-`GSS_DAEMON_PORT` overrides the default port 8331.
+`GSS_DAEMON_PORT` overrides the default port 8331, and the daemon releases its
+cached weights after 15 idle minutes (`GSS_DAEMON_IDLE_UNLOAD_SECS`, 0 = keep
+them loaded).
 
 Model downloads and weight files are SHA-256 verified via `models/model_checksums.json`.
 
@@ -275,7 +277,10 @@ The transport now has a click track at the detected song BPM (available after a 
 and a one-bar count-in before playback. The beat grid is tunable by hand:
 
 - **BPM** overrides the detected tempo (or tap the **Tap** button in time with
-  the music to measure it); **Offset (ms)** shifts the grid in time.
+  the music to measure it); **Offset (ms)** shifts the grid in time; the click
+  itself has its own volume slider next to the Count-in toggle.
+- Every stem lane has a 0–150% volume slider — balance the mix you practise
+  against (mute-less vocal ducking, guitar boost) and it is saved per song.
 - **Group** sets the beat grouping, e.g. `4` or `3+2+2` for grouped meters —
   group starts get accented clicks and the bar start a stronger downbeat.
 - The original-track waveform overlays the grid; **Alt-drag** on the waveform to

@@ -136,6 +136,7 @@ private:
         juce::File playbackFile;
         bool soloed = false;
         bool muted = false;
+        double volume = 1.0;
         std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
         std::unique_ptr<juce::AudioTransportSource> transport;
     };
@@ -342,6 +343,7 @@ private:
     juce::ComboBox processModeBox;
     juce::ComboBox historyBox;
 
+    juce::Slider clickVolumeSlider;
     juce::ToggleButton bypassToggle { "Audio pass-through bypass" };
     juce::ToggleButton metronomeToggle { "Click" };
     juce::ToggleButton countInToggle { "Count-in" };
@@ -410,6 +412,7 @@ private:
     bool countInEnabled = false;
     double activeMetronomeBpm = 0.0;
     double activeBeatOffsetSeconds = 0.0;
+    double activeClickVolume = 1.0;
     std::vector<int> activeBeatGroups { 4 };
     std::deque<juce::uint32> bpmTapTimestamps;
     juce::uint32 countInEndAtMs = 0;

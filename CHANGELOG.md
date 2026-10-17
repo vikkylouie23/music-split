@@ -1,5 +1,11 @@
 # Changelog
 
+## mixer-volumes-idle-unload-2026-10-18
+
+- Per-stem volume: every stem lane gains a 0–150% volume slider (between M and the drag handle) applied live through the transport gain and persisted per song (`volumes` in workspace state) — quiet the vocals, boost the guitar, without touching solo/mute.
+- Click volume: the metronome gets a 0–150% slider next to the Count-in toggle (`click_volume` in workspace state).
+- Daemon idle unload: after 15 minutes without a job the daemon releases its cached model weights so an all-day practice session stops pinning RAM; the next job reloads on demand. `GSS_DAEMON_IDLE_UNLOAD_SECS` overrides (0 disables). `ModelPool.clear()` is unit-tested.
+
 ## release-prep-grid-polish-2026-10-18
 
 - Release packaging (source + standalone app model, plugin signing parked): `CREDITS.md` (dependency/model/font license table incl. the JUCE AGPLv3 decision), `RELEASE_NOTES.md` (v0.1.0 draft + publishing checklist), and `scripts/package_release.sh` which verifies weights, ad-hoc re-signs the app (a zip invalidates the original signature), and assembles a versioned zip with SHA-256 — verified end-to-end (474 MB output). `releases/*.zip` is gitignored.

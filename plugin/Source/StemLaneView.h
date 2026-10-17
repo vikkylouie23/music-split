@@ -23,10 +23,13 @@ public:
     void setSelectedState (bool shouldSelect);
     bool isSelected() const noexcept;
     const juce::String& getStemName() const noexcept;
+    void setVolume (double newVolume);
+    double getVolume() const noexcept;
 
     std::function<void(const juce::ModifierKeys&)> onSelectionRequested;
     std::function<void(bool)> onSoloChanged;
     std::function<void(bool)> onMuteChanged;
+    std::function<void(double)> onVolumeChanged;
     std::function<void()> onDragRequested;
 
 private:
@@ -34,6 +37,7 @@ private:
     juce::Label stemFileLabel;
     juce::TextButton soloButton { "S" };
     juce::TextButton muteButton { "M" };
+    juce::Slider volumeSlider;
     std::unique_ptr<juce::Component> dragHandle;
     WaveformOverview waveformView;
     juce::File currentStemFile;
