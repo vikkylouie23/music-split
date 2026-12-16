@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import time
 import subprocess
 import sys
 import re
@@ -96,10 +98,12 @@ class BSRoformerStage:
             canonical_name = self._normalize_instrument_name(instrument)
             if not canonical_name:
                 continue
-            if canonical_name in canonical_map and canonical_map[canonical_name] != instrument:
+            if Path(canonical_name).name != canonical_name or canonical_name in (".", ".."):
+                raise ValueError("Invalid instrument name in BS-RoFormer config")
+            if canonical_name in canonical_map.values():
                 raise RuntimeError(
                     "BS-RoFormer config contains ambiguous instrument names after normalization. "
-                    f"Config names {canonical_map[canonical_name]!r} and {instrument!r} both map to {canonical_name!r}."
+                    f"Multiple instruments map to {canonical_name!r}."
                 )
             canonical_map[instrument] = canonical_name
         return canonical_map
@@ -159,21 +163,46 @@ class BSRoformerStage:
     def _prepare_input_folder(self, input_file: Path, input_dir: Path) -> Path:
         input_dir.mkdir(parents=True, exist_ok=True)
         prepared_input = input_dir / input_file.name
-        shutil.copy2(input_file, prepared_input)
+        if input_file.suffix.lower() == ".m4a":
+            prepared_input = prepared_input.with_suffix(".wav")
+            audio, sample_rate = load_audio(input_file)
+            save_audio(prepared_input, audio, sample_rate)
+        else:
+            shutil.copy2(input_file, prepared_input)
         return prepared_input
 
     def _run_external_inference(self, command: list[str], repo_dir: Path) -> None:
         self.logger.log(f"BS-RoFormer exec: cwd={repo_dir} cmd={' '.join(command)}")
         timeout_seconds = self.config.model.bs_roformer_timeout_seconds
         try:
-            completed = subprocess.run(
-                command,
-                cwd=repo_dir,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=timeout_seconds,
-            )
+            if self.reporter.status_file is None:
+                completed = subprocess.run(
+                    command, cwd=repo_dir, capture_output=True, text=True,
+                    check=False, timeout=timeout_seconds,
+                )
+            else:
+                environment = os.environ.copy()
+                environment.pop("GSS_DAEMON_TOKEN", None)
+                environment.pop(self.config.model.mvsep_api_token_env, None)
+                deadline = time.monotonic() + timeout_seconds
+                with subprocess.Popen(
+                    command, cwd=repo_dir, env=environment, text=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as process:
+                    try:
+                        while True:
+                            self.reporter.raise_if_cancelled()
+                            try:
+                                stdout, stderr = process.communicate(timeout=0.25)
+                                break
+                            except subprocess.TimeoutExpired:
+                                if time.monotonic() >= deadline:
+                                    raise
+                    except BaseException:
+                        process.kill()
+                        process.communicate()
+                        raise
+                    completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         except subprocess.TimeoutExpired as exc:
             stdout = (exc.stdout or b"").decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             stderr = (exc.stderr or b"").decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")

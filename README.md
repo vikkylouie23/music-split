@@ -6,12 +6,12 @@
 
 - Offline-first standalone workflow built with JUCE
 - 6-stem extraction with HTDemucs
-- Optional second-stage guitar split using a bundled local checkpoint or the MVSep API
+- Offline guitar detail via audio features, an optional registered BandSplit checkpoint, or opt-in MVSep
 - Separations run through a persistent local daemon, so model weights load once per session and every later job skips the cold start
 - Source waveform preview with click-to-seek, drag-to-loop, and a beat-grid overlay you can Alt-drag into alignment
 - Metronome with manual BPM (or tap tempo), beat grouping such as `3+2+2`, and one-bar count-in
 - Stem monitoring, solo/mute, and realtime pitch-preserved preview speed switching
-- Standalone preview path that respects both output gain and bypass
+- Master level for standalone preview and host bypass for plug-ins
 - Input workflow tuned for common song formats, including `.wav`, `.mp3`, `.flac`, and `.m4a`
 - In-app YouTube/Bilibili search and a multi-link import queue; playlists and multi-P videos expand into a checkbox preview before anything downloads
 - Per-stem colour coding across waveforms, lanes, and solo states
@@ -84,22 +84,12 @@ Remaining work, verification commands, and known constraints are in [HANDOFF.md]
 
 ## Standalone Workflow
 
-The standalone app is the primary development target on this branch.
-
-1. Add or drag in a source track.
-2. Preview the original waveform.
-3. Click to seek or drag across the waveform to define a loop range.
-4. Switch preview speed between `35%`, `50%`, `75%`, `85%`, and `100%`.
-5. Monitor separated stems with solo/mute after a run completes.
-6. Launch either:
-   - `6 Stems Only`
-   - `6 Stems + Lead/Rhythm`
-
-Standalone behavior worth knowing:
-
-- Preview gain and bypass apply to the standalone preview/monitoring path, not just the processor callback.
-- Slow preview rendering now works for `.m4a` inputs as well as uncompressed files.
-- Separation results are written into the selected output folder, with `manifest.json` describing exported files.
+1. Drag in a file or choose **Add Song**. Choose a local workflow and a destination. The app creates a fresh subfolder on each run.
+2. **6 Stems Only** exports guitar, vocals, drums, bass, piano and other. **Local 6 + 2** adds lead and rhythm estimates. **Guitar only** uses Mel-Band RoFormer and exports just the two guitar parts. The local development bundle uses audio features for the second stage unless you register a BandSplit checkpoint.
+3. **MVSep** requires an explicit confirmation for each upload. It sends the full song to MVSep and can use account credits. A cloud stage failure can leave you with a useful six-stem result and a warning.
+4. The current job loads into Practice on completion. You can select another track while it runs. Use Original, Guitar only, Backing track or Mix. Expand the detail lanes to solo lead or rhythm. The guitar parent and its parts are mutually exclusive during playback.
+5. Seek on the waveform and mark A/B with the buttons or brackets. Shift bypasses snapping. Change speed, key or click settings. Reset practice clears stored loop and mix choices for this version.
+6. Export an offline practice package or split stereo guitar channels from the Export menu. History links to each run's output, log and manifest. With JSON export off, the app keeps an internal manifest under `~/Library/Application Support/Guitar Stem Split/results/<job-id>/`.
 
 ## UI Design Notes
 
@@ -115,11 +105,11 @@ The standalone UI is styled entirely through `plugin/Source/Theme.h`/`.cpp` plus
 After changing anything visual, render the editor to PNG without launching the app:
 
 ```bash
-cmake --build plugin_build --target gss_ui_snapshot
-./plugin_build/gss_ui_snapshot /tmp/gss_ui_review
+cmake --build plugin_build/verified --target gss_ui_snapshot
+zsh scripts/verify_workstation.sh
 ```
 
-This writes `ui_separation.png` and `ui_settings.png` (pass a scale factor as the second argument for hi-dpi) using synthesized stems, so layout, icons, and colour coding can be reviewed headlessly. It also renders zoomed captures of the beat-grid overlay (`ui_waveform_grid.png`, `ui_waveform_isolated.png`), the transport card (`ui_transport_card.png`) and the playlist-selection dialog (`ui_playlist_preview.png`), and prints a pixel-level beat-grid tick count for regression checks.
+Build the standalone first. The script prints its isolated temporary directory and renders English and Chinese views at 1440 × 900 and 1120 × 700. It also tests cancellation, local full, Mel guitar-only, and direct six-stem runs with real bundled models and synthetic inputs. Each successful run checks the library, playback settings, A/B persistence and reset in a fresh editor. It also renders zoomed captures of the beat-grid overlay (`ui_waveform_grid.png`, `ui_waveform_isolated.png`), the transport card (`ui_transport_card.png`) and the playlist-selection dialog (`ui_playlist_preview.png`), and prints a pixel-level beat-grid tick count for regression checks.
 
 ## Python Backend Quick Start
 
@@ -229,13 +219,14 @@ curl -X POST http://127.0.0.1:8331/jobs -H 'Content-Type: application/json' \
   -d '{"input": "/absolute/path/song.mp3", "output": "/absolute/path/output", "device": "auto"}'
 ```
 
-The standalone app uses this daemon automatically: it starts one on first split,
-submits jobs over HTTP and falls back to a per-job process if the daemon is
-unavailable. Cancel a running job with `POST /jobs/<id>/cancel` (cooperative —
-checked between model chunks). `GSS_DISABLE_DAEMON=1` forces per-job processes,
-`GSS_DAEMON_PORT` overrides the default port 8331, and the daemon releases its
-cached weights after 15 idle minutes (`GSS_DAEMON_IDLE_UNLOAD_SECS`, 0 = keep
-them loaded).
+The app starts a private local daemon with a random port and per-instance token.
+`GSS_DAEMON_PORT` overrides the app port. The CLI defaults to 8331 and accepts
+`GSS_DAEMON_TOKEN` for clients sending the `X-GSS-Token` header. The app falls
+back to a child process if startup fails, and monitors the same job ID after
+an uncertain submission. Use `GSS_DISABLE_DAEMON=1` for direct jobs. Cancel
+from the status row or with `POST /jobs/<id>/cancel`. Cancellation is
+cooperative. The idle model timeout defaults to 15 minutes and can be changed
+with `GSS_DAEMON_IDLE_UNLOAD_SECS` (zero keeps the cache).
 
 Model downloads and weight files are SHA-256 verified via `models/model_checksums.json`.
 
@@ -318,7 +309,7 @@ import queue.
 
 ### Plugin formats and language
 
-- CMake now builds **Standalone + VST3 + AU** targets (signing/notarization not yet configured).
+- `zsh scripts/build_macos.sh` builds and verifies **Standalone + VST3 + AU**. Each macOS bundle contains a private Python runtime, the backend, models and inference code. Builds use local ad-hoc signing. Public distribution still requires a signing and notarization decision.
 - The UI follows the system language for its first set of high-visibility strings
   (Chinese when the system is Chinese; force with `GSS_LANG=zh`).
 - See `ROADMAP.md` for what shipped and what is next.
@@ -413,7 +404,7 @@ That command also clones the required `Music-Source-Separation-Training` inferen
 
 After a successful build, the standalone artifact is typically under:
 
-- `plugin_build/GuitarStemSplit_artefacts/Standalone/Guitar Stem Split.app`
+- `plugin_build/verified/GuitarStemSplit_artefacts/Release/Standalone/Guitar Stem Split.app`
 
 ## Packaging Notes
 
@@ -423,13 +414,11 @@ After a successful build, the standalone artifact is typically under:
 
 ## Releases
 
-Distribution model: **source code + packaged standalone app** (plugin-format
-signing is parked). To build a release zip (app + credits + release notes,
-ad-hoc signed):
+The local archive includes the standalone app, credits, model notes and release notes. To build it, run
 
 ```bash
 zsh ./scripts/build_standalone.sh
-zsh ./scripts/package_release.sh     # writes releases/GuitarStemSplit-<version>-macOS.zip
+zsh ./scripts/package_release.sh     # creates a unique zip under releases/
 ```
 
 [`RELEASE_NOTES.md`](RELEASE_NOTES.md) holds the current draft and the

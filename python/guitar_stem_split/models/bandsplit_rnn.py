@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -135,13 +136,27 @@ class BandSplitSeparator:
         self.output_format = output_format
         self.mp3_bitrate_kbps = mp3_bitrate_kbps
         self.window = torch.hann_window(self.config.model.bandsplit_fft_size)
-        self.model = BandSplitRNN(num_bins=self.config.model.bandsplit_fft_size // 2 + 1).to(device)
-        self.model.eval()
-        self._load_checkpoint_if_available(self.config.model.bandsplit_checkpoint)
+        self.model = None
+        checkpoint_path = self.config.model.bandsplit_checkpoint
+        if checkpoint_path.exists():
+            self.model = BandSplitRNN(num_bins=self.config.model.bandsplit_fft_size // 2 + 1)
+            self._load_checkpoint(checkpoint_path)
+            self.model.eval()
 
-    def _load_checkpoint_if_available(self, checkpoint_path: Path) -> None:
-        if not checkpoint_path.exists():
-            return
+    @property
+    def provider(self) -> str:
+        return "local-bandsplit" if self.model is not None else "local-feature"
+
+    def for_job(
+        self, config: AppConfig, preset: OneClickPreset, reporter: StatusReporter,
+        output_format: str, mp3_bitrate_kbps: int,
+    ) -> "BandSplitSeparator":
+        bound = copy(self)
+        bound.config, bound.preset, bound.reporter = config, preset, reporter
+        bound.output_format, bound.mp3_bitrate_kbps = output_format, mp3_bitrate_kbps
+        return bound
+
+    def _load_checkpoint(self, checkpoint_path: Path) -> None:
         verify_or_raise(checkpoint_path, what="BandSplitRNN checkpoint")
         state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         if isinstance(state, dict) and "state_dict" in state:
@@ -151,16 +166,8 @@ class BandSplitSeparator:
             clean_key = key.replace("model.", "").replace("separator.", "")
             clean_state[clean_key] = value
 
-        if clean_state:
-            model_keys = set(self.model.state_dict().keys())
-            if not model_keys.intersection(clean_state.keys()):
-                raise RuntimeError(
-                    f"Bandsplit checkpoint {checkpoint_path} does not match the model: "
-                    "none of its parameter names map onto BandSplitRNN. "
-                    "Verify the checkpoint is a bandsplit_lead_rhythm export."
-                )
-
-        self.model.load_state_dict(clean_state, strict=False)
+        # Never apply random, uninitialised layers to an incomplete export.
+        self.model.load_state_dict(clean_state, strict=True)
         self.model.to(self.device)
 
     def separate(self, guitar_file: Path, output_dir: Path, stem_prefix: str | None = None) -> dict[str, Path]:
@@ -174,7 +181,7 @@ class BandSplitSeparator:
         )
         self.reporter.raise_if_cancelled()
 
-        if self.config.model.bandsplit_checkpoint.exists():
+        if self.model is not None:
             lead, rhythm = self._run_model(waveform.to(self.device), sr)
         else:
             lead, rhythm = self._fallback_feature_split(waveform, sr)
@@ -183,6 +190,7 @@ class BandSplitSeparator:
         prefix = stem_prefix or guitar_file.stem.removesuffix("_guitar")
         lead_file = output_dir / f"{prefix}_lead_guitar{suffix}"
         rhythm_file = output_dir / f"{prefix}_rhythm_guitar{suffix}"
+        self.reporter.raise_if_cancelled()
         save_audio(lead_file, lead, sr, self.mp3_bitrate_kbps)
         save_audio(rhythm_file, rhythm, sr, self.mp3_bitrate_kbps)
 

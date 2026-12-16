@@ -61,14 +61,18 @@ def split_guitar_lr(
     prefix = guitar_file.stem.removesuffix("_guitar")
     left_file = output_dir / f"{prefix}_guitar.left{suffix}"
     right_file = output_dir / f"{prefix}_guitar.right{suffix}"
+    metadata_path = output_dir / f"{prefix}_guitar.lr-split.json"
+    for destination in (left_file, right_file, metadata_path):
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(f"Choose another output directory to preserve {destination.name}")
     save_audio(left_file, left_only, sample_rate, bitrate)
     save_audio(right_file, right_only, sample_rate, bitrate)
 
     metadata = {
-        "source": guitar_file.as_posix(),
+        "source": guitar_file.name,
         "stereo_width": width,
         "reason": reason,
         "files": {name: path.name for name, path in {"left": left_file, "right": right_file}.items()},
     }
-    (output_dir / f"{prefix}_guitar.lr-split.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return LrSplitResult(True, reason, width, {"left": left_file, "right": right_file})

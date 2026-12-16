@@ -71,7 +71,8 @@ public:
     void setExportMidSideDebug (bool shouldExport);
     bool getExportMidSideDebug() const;
 
-    bool launchCurrentJob();
+    bool launchCurrentJob (juce::String jobId = {});
+    void setHostPreview (juce::AudioSource*);
     void cancelCurrentJob();
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -80,6 +81,9 @@ private:
     juce::File defaultOutputDirectoryFor (const juce::File& inputFile) const;
 
     juce::AudioProcessorValueTreeState state;
+    juce::AudioSource* hostPreview = nullptr;
+    double hostRate = 0.0;
+    int hostBlockSize = 0;
     BackendBridge backendBridge;
     juce::File selectedInputFile;
     juce::File selectedOutputDirectory;

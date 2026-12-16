@@ -22,9 +22,13 @@ def fetch_mvsep_user_info(config: AppConfig) -> dict[str, Any]:
     if not token:
         return {"success": False, "error": "No MVSep token configured."}
 
-    response = requests.get(f"{config.model.mvsep_api_base_url}/app/user", params={"api_token": token}, timeout=60)
-    response.raise_for_status()
-    payload = response.json()
+    try:
+        response = requests.get(f"{config.model.mvsep_api_base_url}/app/user", params={"api_token": token}, timeout=60)
+        response.raise_for_status()
+        payload = response.json()
+    except requests.RequestException as exc:
+        # requests errors may contain the query URL, including the API token.
+        return {"success": False, "error": f"Account check failed ({type(exc).__name__})."}
     if not payload.get("success"):
         return payload
 
@@ -46,16 +50,18 @@ class MvsepLeadRhythmClient:
         self.reporter = reporter
         self.logger = SessionLogger(reporter.log_file)
 
-    def separate(self, *, input_file: Path, output_dir: Path) -> dict[str, Any] | None:
+    def require_api_token(self) -> str:
         token = self._resolve_api_token()
-        if token is None:
-            if self.runtime.guitar_splitter == "mvsep":
-                raise RuntimeError(
-                    f"MVSep API token not found. Set ${self.config.model.mvsep_api_token_env} "
-                    f"or create {self.config.model.mvsep_api_token_file}."
-                )
-            return None
+        if not token:
+            raise RuntimeError(
+                f"MVSep API token not found. Set ${self.config.model.mvsep_api_token_env} "
+                f"or create {self.config.model.mvsep_api_token_file}."
+            )
+        return token
 
+    def separate(self, *, input_file: Path, output_dir: Path) -> dict[str, Any]:
+        token = self.require_api_token()
+        self.reporter.raise_if_cancelled()
         self.reporter.write(
             phase="stage-2",
             message="Submitting lead/rhythm split to MVSep API",
@@ -80,7 +86,7 @@ class MvsepLeadRhythmClient:
                 "sep_type": self.config.model.mvsep_lead_rhythm_sep_type,
                 "model_type": self.config.model.mvsep_lead_rhythm_model_type,
                 "status": "done",
-                "raw_file_names": [item.get("download", "") for item in info.get("files", [])],
+                "raw_file_names": [Path(item.get("download") or "").name for item in info.get("files", [])],
             },
         }
 
@@ -116,13 +122,14 @@ class MvsepLeadRhythmClient:
 
         hash_value = payload.get("data", {}).get("hash")
         if not hash_value:
-            raise RuntimeError(f"MVSep create response did not include a hash: {payload}")
+            raise RuntimeError("MVSep create response did not include a hash.")
         return str(hash_value)
 
     def _wait_for_result(self, *, hash_value: str, token: str) -> dict[str, Any]:
         params = {"hash": hash_value}
 
         for poll_index in range(self.config.model.mvsep_max_polls):
+            self.reporter.raise_if_cancelled()
             response = requests.get(f"{self.config.model.mvsep_api_base_url}/separation/get", params=params, timeout=60)
             response.raise_for_status()
             payload = response.json()
@@ -134,7 +141,7 @@ class MvsepLeadRhythmClient:
             if status == "done":
                 return info
             if status in {"error", "failed"}:
-                raise RuntimeError(f"MVSep job failed: {payload}")
+                raise RuntimeError("MVSep reported a failed job.")
 
             progress = min(0.90, 0.58 + (poll_index / max(self.config.model.mvsep_max_polls, 1)) * 0.28)
             self.reporter.write(
@@ -143,7 +150,11 @@ class MvsepLeadRhythmClient:
                 progress=progress,
             )
             self.logger.log(f"MVSep poll: hash={hash_value} status={status or 'pending'}")
-            time.sleep(self.config.model.mvsep_poll_interval_seconds)
+            remaining = self.config.model.mvsep_poll_interval_seconds
+            while remaining > 0:
+                self.reporter.raise_if_cancelled()
+                time.sleep(min(0.25, remaining))
+                remaining -= 0.25
 
         raise TimeoutError(f"MVSep job {hash_value} did not finish after {self.config.model.mvsep_max_polls} polls.")
 
@@ -169,17 +180,21 @@ class MvsepLeadRhythmClient:
             if not url:
                 raise RuntimeError(f"MVSep result for {role} is missing a download URL: {item}")
             final_target = output_dir / f"{stem_prefix}_{'lead_guitar' if role == 'lead_guitar' else 'rhythm_guitar'}{Path(name).suffix.lower()}"
-            target = raw_dir / name if keep_raw else final_target
+            if final_target.suffix not in (".wav", ".mp3", ".flac"):
+                raise RuntimeError("MVSep returned an unsupported audio type")
+            target = raw_dir / f"{role}{final_target.suffix}" if keep_raw else final_target
             # Stream to a partial file first so an interrupted download never
             # leaves a truncated file under the final name.
             partial_target = target.with_name(target.name + ".part")
-            self.logger.log(f"MVSep download start: role={role} url={url}")
+            self.reporter.raise_if_cancelled()
+            self.logger.log(f"MVSep download start: role={role}")
             try:
                 with requests.get(url, stream=True, timeout=300) as response:
                     response.raise_for_status()
                     total_bytes[role] = int(response.headers.get("Content-Length", "0") or "0")
                     with partial_target.open("wb") as handle:
                         for chunk in response.iter_content(chunk_size=1024 * 1024):
+                            self.reporter.raise_if_cancelled()
                             if chunk:
                                 handle.write(chunk)
                                 with progress_lock:
@@ -195,6 +210,8 @@ class MvsepLeadRhythmClient:
                                             message=f"Stage 3/4: Downloading lead/rhythm files... {percent}%",
                                             progress=progress,
                                         )
+                if not partial_target.stat().st_size:
+                    raise RuntimeError("MVSep returned an empty download")
                 partial_target.replace(target)
             except BaseException:
                 partial_target.unlink(missing_ok=True)
@@ -252,4 +269,4 @@ class MvsepLeadRhythmClient:
     def _ensure_success(self, payload: dict[str, Any], endpoint: str) -> None:
         if payload.get("success") is True or payload.get("status") == "success":
             return
-        raise RuntimeError(f"MVSep {endpoint} request failed: {payload}")
+        raise RuntimeError(f"MVSep {endpoint} request failed.")

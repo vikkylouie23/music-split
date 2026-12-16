@@ -138,38 +138,37 @@ target_link_libraries(GuitarStemSplit
     juce::juce_recommended_warning_flags
 )
 
-function(gss_copy_directory_if_exists target source_dir destination_subdir)
-  if(NOT EXISTS "${source_dir}")
-    return()
+# Keep all three bundles self-contained. A Python-only change must also
+# trigger the POST_BUILD sync, even when the shared C++ library is current.
+file(GLOB_RECURSE GSS_BACKEND_INPUTS CONFIGURE_DEPENDS
+  "${GSS_BACKEND_DIR}/*.py" "${GSS_MODELS_DIR}/*.json" "${GSS_MODELS_DIR}/*.th"
+  "${GSS_MODELS_DIR}/*.ckpt" "${GSS_MODELS_DIR}/*.yaml" "${GSS_BACKEND_THIRD_PARTY_DIR}/*.py")
+function(gss_bundle_directory target source_dir destination_subdir)
+  if(NOT IS_DIRECTORY "${source_dir}")
+    message(FATAL_ERROR "Missing bundle resource directory: ${source_dir}")
   endif()
-  # Replace rather than merge so files removed from the source (e.g. an old
-  # runtime layout) do not linger inside the app bundle.
-  add_custom_command(
-    TARGET ${target} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${source_dir}" "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}"
-    VERBATIM
-  )
+  set(dest "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}")
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}"
+    COMMAND /usr/bin/rsync -a --delete --delete-excluded --exclude=.git --exclude=__pycache__
+            --exclude=*.pyc --exclude=.DS_Store "${source_dir}/" "${dest}/"
+    VERBATIM)
 endfunction()
 
-function(gss_remove_bundled_git_dir_if_present target destination_subdir)
-  add_custom_command(
-    TARGET ${target} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_BUNDLE_DIR:${target}>/Contents/Resources/${destination_subdir}/.git"
-    VERBATIM
-  )
-endfunction()
-
-if(TARGET GuitarStemSplit_Standalone)
-  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_BACKEND_DIR}" "backend/python")
-  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_MODELS_DIR}" "backend/models")
-  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_BACKEND_THIRD_PARTY_DIR}" "backend/third_party/Music-Source-Separation-Training")
-  if(EXISTS "${GSS_BACKEND_THIRD_PARTY_DIR}/.git")
-    gss_remove_bundled_git_dir_if_present(GuitarStemSplit_Standalone "backend/third_party/Music-Source-Separation-Training")
-  endif()
-  gss_copy_directory_if_exists(GuitarStemSplit_Standalone "${GSS_RUNTIME_DIR}" "runtime")
-endif()
+foreach(format Standalone VST3 AU)
+  set(target GuitarStemSplit_${format})
+  set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${GSS_BACKEND_INPUTS}")
+  gss_bundle_directory(${target} "${GSS_BACKEND_DIR}" "backend/python")
+  gss_bundle_directory(${target} "${GSS_MODELS_DIR}" "backend/models")
+  gss_bundle_directory(${target} "${GSS_BACKEND_THIRD_PARTY_DIR}" "backend/third_party/Music-Source-Separation-Training")
+  gss_bundle_directory(${target} "${GSS_RUNTIME_DIR}" "runtime")
+  # The linker signs the binary before our resources are added. Seal the
+  # completed local bundle, including the embedded interpreter, for testing.
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND /usr/bin/codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${target}>"
+    COMMAND /usr/bin/codesign --verify --deep --strict "$<TARGET_BUNDLE_DIR:${target}>"
+    VERBATIM)
+endforeach()
 
 add_executable(gss_preview_smoke
   tools/gss_preview_smoke.cpp

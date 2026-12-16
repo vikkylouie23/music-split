@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import os
+import re
 import time
 from pathlib import Path
 
@@ -8,7 +8,7 @@ import torch
 from ..audio_io import load_audio, save_audio
 from ..config import AppConfig, RuntimeOptions
 from ..devices import resolve_device
-from ..model_pool import ModelPool
+from ..model_pool import ModelPool, load_demucs_model
 from ..status import StatusReporter
 from .stem_separator import StemSeparationResult, requires_lossless_processing_stems
 
@@ -31,14 +31,15 @@ class DemucsStage:
 
     def separate(self, input_file: Path, output_dir: Path) -> StemSeparationResult:
         output_dir.mkdir(parents=True, exist_ok=True)
+        name = self.config.model.demucs_model_name
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+            raise ValueError("Invalid Demucs model name")
         keep_raw = self.runtime.keep_intermediate
         temp_output_root = output_dir / "_demucs_raw"
         demucs_folder = temp_output_root / self.config.model.demucs_model_name / input_file.stem
         needs_lossless_processing = requires_lossless_processing_stems(self.runtime)
         if keep_raw or needs_lossless_processing:
             demucs_folder.mkdir(parents=True, exist_ok=True)
-
-        os.environ["TORCH_HOME"] = self.config.model.demucs_cache_dir.as_posix()
 
         device = self._resolve_device()
         segment_seconds = self.config.model.demucs_segment_seconds
@@ -54,12 +55,12 @@ class DemucsStage:
             progress=0.10,
         )
 
-        if self.model_pool is not None:
-            model = self.model_pool.get_demucs_model(self.config.model.demucs_model_name)
-        else:
-            from demucs.pretrained import get_model
-
-            model = get_model(self.config.model.demucs_model_name)
+        loader = self.model_pool.get_demucs_model if self.model_pool else load_demucs_model
+        model = loader(name, self.config.model.demucs_cache_dir)
+        missing = set(self.config.stems).difference(model.sources)
+        if missing:
+            raise ValueError(f"Demucs model {name} lacks required sources: {sorted(missing)}")
+        self.reporter.raise_if_cancelled()
         # demucs 4.1 removed the standalone load_track helper; load through our own
         # loader (torchaudio/soundfile) so both 4.0.x and 4.1.x runtimes behave the same.
         mix_audio, sr = load_audio(input_file, int(model.samplerate))
@@ -126,7 +127,7 @@ class DemucsStage:
         for stem_index, stem_name in enumerate(self.config.stems):
             self.reporter.raise_if_cancelled()
             out_file = output_dir / f"{input_file.stem}_{stem_name}{suffix}"
-            stem_audio = estimated[0, stem_index]
+            stem_audio = estimated[0, model.sources.index(stem_name)]
             processing_file = out_file
             if keep_raw or needs_lossless_processing:
                 raw_file = demucs_folder / f"{stem_name}.wav"

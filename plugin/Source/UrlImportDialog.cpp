@@ -2,8 +2,42 @@
 
 #include "Strings.h"
 
+#if JUCE_MAC || JUCE_LINUX
+ #include <unistd.h>
+#endif
+
 namespace
 {
+bool hasFfmpeg()
+{
+    // Match the Python importer's PATH lookup, including GUI launches outside a shell.
+    juce::StringArray folders;
+   #if JUCE_WINDOWS
+    constexpr auto separator = ";";
+    constexpr auto executable = "ffmpeg.exe";
+   #else
+    constexpr auto separator = ":";
+    constexpr auto executable = "ffmpeg";
+   #endif
+    folders.addTokens (juce::SystemStats::getEnvironmentVariable ("PATH", {}), separator, {});
+    folders.add ("/opt/homebrew/bin");
+    folders.add ("/usr/local/bin");
+    for (const auto& folder : folders)
+    {
+        if (! juce::File::isAbsolutePath (folder))
+            continue;
+        auto binary = juce::File (folder).getChildFile (executable);
+        if (! binary.existsAsFile())
+            continue;
+       #if JUCE_MAC || JUCE_LINUX
+        if (::access (binary.getFullPathName().toRawUTF8(), X_OK) != 0)
+            continue;
+       #endif
+        return true;
+    }
+    return false;
+}
+
 void styleDialogLabel (juce::Label& label, float size, juce::Colour colour)
 {
     label.setFont (Theme::bodyFont (size));
@@ -52,6 +86,11 @@ public:
     {
         toggle.setColour (juce::ToggleButton::textColourId, Theme::text());
         toggle.setColour (juce::ToggleButton::tickColourId, Theme::accentSoft());
+        toggle.onClick = [this]
+        {
+            if (callback)
+                callback (row, toggle.getToggleState());
+        };
         addAndMakeVisible (toggle);
     }
 
@@ -64,7 +103,7 @@ public:
         row = rowIndex;
         const auto displayTitle = title.isNotEmpty() ? title : meta;
         toggle.setButtonText (displayTitle);
-        toggle.setTooltip (meta);
+        toggle.setTooltip (title.isEmpty() ? meta : title + "\n" + meta);
         toggle.setToggleState (isChecked, juce::dontSendNotification);
         callback = std::move (onToggle);
     }
@@ -112,6 +151,8 @@ PlaylistPreviewDialog::PlaylistPreviewDialog (std::vector<Entry> initialEntries)
     entryList.setColour (juce::ListBox::backgroundColourId, Theme::panel());
     entryList.setColour (juce::ListBox::outlineColourId, Theme::hairline().withAlpha (0.5f));
     entryList.setOutlineThickness (1);
+    entryList.setRowHeight (36);
+    entryList.updateContent();
     addAndMakeVisible (entryList);
 
     selectionLabel.setFont (Theme::bodyFont (12.0f));
@@ -188,16 +229,14 @@ void PlaylistPreviewDialog::resized()
     bounds.removeFromBottom (10);
     entryList.setBounds (bounds);
 
-    selectionLabel.setBounds (footer.removeFromLeft (200));
-    footer.removeFromRight (140 + 10 + 110 + 10);
+    importButton.setBounds (footer.removeFromRight (130));
+    footer.removeFromRight (10);
+    cancelButton.setBounds (footer.removeFromRight (92));
+    footer.removeFromRight (20);
     deselectAllButton.setBounds (footer.removeFromRight (110));
     footer.removeFromRight (10);
-    selectAllButton.setBounds (footer.removeFromRight (110));
-
-    auto buttons = getLocalBounds().reduced (26).removeFromBottom (40);
-    importButton.setBounds (buttons.removeFromRight (140));
-    buttons.removeFromRight (10);
-    cancelButton.setBounds (buttons.removeFromRight (110));
+    selectAllButton.setBounds (footer.removeFromRight (92));
+    selectionLabel.setBounds (footer);
 }
 
 int PlaylistPreviewDialog::getNumRows()
@@ -230,7 +269,7 @@ juce::Component* PlaylistPreviewDialog::refreshComponentForRow (int rowNumber, b
     meta.add (entries[(size_t) rowNumber].url);
 
     juce::Component::SafePointer<PlaylistPreviewDialog> safeThis (this);
-    row->setEntry (rowNumber, entries[(size_t) rowNumber].title, meta.joinIntoString ("  ·  "),
+    row->setEntry (rowNumber, entries[(size_t) rowNumber].title, meta.joinIntoString (juce::String::fromUTF8 ("  ·  ")),
                    checked[(size_t) rowNumber],
                    [safeThis] (int index, bool isChecked)
                    {
@@ -277,18 +316,21 @@ UrlImportDialog::UrlImportDialog()
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
     setSize (680, 580);
+    const auto zh = Strings::isChineseLocale();
 
     titleLabel.setText (Strings::tr ("Import from URL"), juce::dontSendNotification);
     titleLabel.setFont (Theme::headlineFont (22.0f));
     titleLabel.setColour (juce::Label::textColourId, Theme::text());
     addAndMakeVisible (titleLabel);
 
-    subtitleLabel.setText (Strings::tr ("Search YouTube or Bilibili, or paste links. Downloads run locally via yt-dlp."),
+    subtitleLabel.setText (zh ? juce::String::fromUTF8 ("搜索 YouTube 或哔哩哔哩，或直接粘贴链接。请仅导入有权处理的音频。")
+                              : "Search YouTube or Bilibili, or paste links. Only import audio you have permission to use.",
                            juce::dontSendNotification);
     styleDialogLabel (subtitleLabel, 13.5f, Theme::textMuted());
     addAndMakeVisible (subtitleLabel);
 
     styleDialogEditor (searchEditor, Theme::text());
+    searchEditor.setTitle (Strings::tr ("Search for a song or artist"));
     searchEditor.setMultiLine (false);
     searchEditor.setReturnKeyStartsNewLine (false);
     searchEditor.setTextToShowWhenEmpty (Strings::tr ("Search for a song or artist"), Theme::textMuted().withAlpha (0.7f));
@@ -296,11 +338,13 @@ UrlImportDialog::UrlImportDialog()
     addAndMakeVisible (searchEditor);
 
     searchSourceBox.addItem ("YouTube", 1);
-    searchSourceBox.addItem ("Bilibili", 2);
+    searchSourceBox.addItem (zh ? juce::String::fromUTF8 ("哔哩哔哩") : "Bilibili", 2);
+    searchSourceBox.setTitle (zh ? juce::String::fromUTF8 ("搜索平台") : "Search platform");
     searchSourceBox.setSelectedId (1, juce::dontSendNotification);
     addAndMakeVisible (searchSourceBox);
 
     styleDialogButton (searchButton, Theme::panelAlt(), Theme::text());
+    searchButton.setButtonText (Strings::tr ("Search"));
     searchButton.onClick = [this] { startSearch(); };
     addAndMakeVisible (searchButton);
 
@@ -310,6 +354,8 @@ UrlImportDialog::UrlImportDialog()
     resultsList.setColour (juce::ListBox::backgroundColourId, Theme::panel());
     resultsList.setColour (juce::ListBox::outlineColourId, Theme::hairline().withAlpha (0.5f));
     resultsList.setOutlineThickness (1);
+    resultsList.setRowHeight (46);
+    resultsList.setTitle (zh ? juce::String::fromUTF8 ("搜索结果") : "Search results");
     resultsList.setMultipleSelectionEnabled (true);
     addAndMakeVisible (resultsList);
 
@@ -318,16 +364,13 @@ UrlImportDialog::UrlImportDialog()
     addAndMakeVisible (pasteSectionLabel);
 
     styleDialogEditor (urlEditor, Theme::text());
+    urlEditor.setTitle (Strings::tr ("URLs (one per line)"));
     urlEditor.setMultiLine (true);
     urlEditor.setReturnKeyStartsNewLine (true);
     urlEditor.setScrollbarsShown (true);
     urlEditor.setTextToShowWhenEmpty ("https://...", Theme::textMuted().withAlpha (0.7f));
     urlEditor.onTextChange = [this] { refreshButtonStates(); };
     addAndMakeVisible (urlEditor);
-
-    styleDialogLabel (urlLabel, 12.0f, Theme::accentSoft());
-    urlLabel.setText (Strings::tr ("URLs"), juce::dontSendNotification);
-    addAndMakeVisible (urlLabel);
 
     styleDialogLabel (formatLabel, 12.0f, Theme::accentSoft());
     formatLabel.setText (Strings::tr ("Format"), juce::dontSendNotification);
@@ -337,10 +380,11 @@ UrlImportDialog::UrlImportDialog()
     formatBox.addItem ("WAV", 2);
     formatBox.addItem ("FLAC", 3);
     formatBox.setSelectedId (1, juce::dontSendNotification);
+    formatBox.setTitle (Strings::tr ("Format"));
     addAndMakeVisible (formatBox);
 
     useCookiesToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted());
-    useCookiesToggle.setButtonText (Strings::tr ("Use browser cookies (for login-required videos)"));
+    useCookiesToggle.setButtonText (zh ? juce::String::fromUTF8 ("使用浏览器登录状态（Cookies）") : "Use browser cookies for sign-in");
     useCookiesToggle.onClick = [this]
     {
         cookieBrowserBox.setEnabled (useCookiesToggle.getToggleState());
@@ -352,21 +396,36 @@ UrlImportDialog::UrlImportDialog()
     cookieBrowserBox.addItem ("Edge", 3);
     cookieBrowserBox.addItem ("Firefox", 4);
     cookieBrowserBox.setSelectedId (1, juce::dontSendNotification);
+    cookieBrowserBox.setTitle (zh ? juce::String::fromUTF8 ("登录状态来源") : "Cookie source");
     cookieBrowserBox.setEnabled (false);
     addAndMakeVisible (cookieBrowserBox);
 
-    styleDialogLabel (noteLabel, 12.0f, Theme::textMuted());
-    noteLabel.setText (Strings::tr ("MP3 / FLAC conversion requires ffmpeg (brew install ffmpeg)."),
-                       juce::dontSendNotification);
+    styleDialogLabel (privacyLabel, 12.5f, Theme::textMuted());
+    privacyLabel.setText (zh ? juce::String::fromUTF8 ("开启后，yt-dlp 会读取浏览器 Cookies 并发送给匹配的网站。请仅使用可信链接。")
+                             : "If enabled, yt-dlp reads cookies and sends them to matching sites. Use trusted links only.",
+                          juce::dontSendNotification);
+    addAndMakeVisible (privacyLabel);
+    styleDialogLabel (noteLabel, 13.0f, Theme::textMuted());
     addAndMakeVisible (noteLabel);
+    styleDialogButton (recheckButton, Theme::panelAlt(), Theme::text());
+    recheckButton.setButtonText (zh ? juce::String::fromUTF8 ("重新检测 ffmpeg") : "Check ffmpeg again");
+    recheckButton.onClick = [this] { checkConverter(); };
+    addAndMakeVisible (recheckButton);
 
     styleDialogButton (importButton, Theme::panelRaised().interpolatedWith (Theme::accent(), 0.18f), Theme::text());
     styleDialogButton (cancelButton, Theme::panelAlt(), Theme::textMuted());
-    importButton.onClick = [this] { closeDialog (1); };
+    importButton.setButtonText (Strings::tr ("Import"));
+    cancelButton.setButtonText (Strings::tr ("Cancel"));
+    importButton.onClick = [this]
+    {
+        checkConverter();
+        if (importButton.isEnabled())
+            closeDialog (1);
+    };
     cancelButton.onClick = [this] { closeDialog (0); };
     addAndMakeVisible (importButton);
     addAndMakeVisible (cancelButton);
-    refreshButtonStates();
+    checkConverter();
 }
 
 UrlImportDialog::~UrlImportDialog()
@@ -381,44 +440,49 @@ void UrlImportDialog::paint (juce::Graphics& g)
 
 void UrlImportDialog::resized()
 {
-    auto bounds = getLocalBounds().reduced (26);
-    titleLabel.setBounds (bounds.removeFromTop (30));
-    subtitleLabel.setBounds (bounds.removeFromTop (22));
-    bounds.removeFromTop (10);
+    auto bounds = getLocalBounds().reduced (24, 18);
+    titleLabel.setBounds (bounds.removeFromTop (32));
+    subtitleLabel.setBounds (bounds.removeFromTop (24));
+    bounds.removeFromTop (8);
 
-    auto searchRow = bounds.removeFromTop (32);
-    searchButton.setBounds (searchRow.removeFromRight (92));
+    auto searchRow = bounds.removeFromTop (34);
+    searchButton.setBounds (searchRow.removeFromRight (104));
     searchRow.removeFromRight (8);
-    searchSourceBox.setBounds (searchRow.removeFromRight (110));
+    searchSourceBox.setBounds (searchRow.removeFromRight (118));
     searchRow.removeFromRight (8);
     searchEditor.setBounds (searchRow);
+    searchStatusLabel.setBounds (bounds.removeFromTop (24));
 
-    bounds.removeFromTop (4);
-    searchStatusLabel.setBounds (bounds.removeFromTop (16));
-    bounds.removeFromTop (4);
-    resultsList.setBounds (bounds.removeFromTop (150));
-    bounds.removeFromTop (10);
-
-    pasteSectionLabel.setBounds (bounds.removeFromTop (16));
-    bounds.removeFromTop (4);
-    urlLabel.setBounds (0, 0, 0, 0);
-    urlEditor.setBounds (bounds.removeFromTop (76));
-    bounds.removeFromTop (12);
-
-    auto formatRow = bounds.removeFromTop (28);
-    formatLabel.setBounds (formatRow.removeFromLeft (48));
-    formatBox.setBounds (formatRow.removeFromLeft (120));
-    formatRow.removeFromLeft (12);
-    useCookiesToggle.setBounds (formatRow.removeFromLeft (330));
-    formatRow.removeFromLeft (8);
-    cookieBrowserBox.setBounds (formatRow.removeFromLeft (120));
-    bounds.removeFromTop (10);
-    noteLabel.setBounds (bounds.removeFromTop (18));
-
-    auto buttons = getLocalBounds().reduced (26).removeFromBottom (40);
-    importButton.setBounds (buttons.removeFromRight (140));
+    auto buttons = bounds.removeFromBottom (36);
+    importButton.setBounds (buttons.removeFromRight (132));
     buttons.removeFromRight (10);
-    cancelButton.setBounds (buttons.removeFromRight (110));
+    cancelButton.setBounds (buttons.removeFromRight (100));
+    recheckButton.setBounds (buttons.removeFromLeft (180));
+    bounds.removeFromBottom (8);
+    noteLabel.setBounds (bounds.removeFromBottom (24));
+    privacyLabel.setBounds (bounds.removeFromBottom (24));
+    bounds.removeFromBottom (4);
+
+    auto formatRow = bounds.removeFromBottom (32);
+    formatLabel.setBounds (formatRow.removeFromLeft (58));
+    formatBox.setBounds (formatRow.removeFromLeft (108));
+    formatRow.removeFromLeft (20);
+    cookieBrowserBox.setBounds (formatRow.removeFromRight (120));
+    formatRow.removeFromRight (8);
+    useCookiesToggle.setBounds (formatRow);
+    bounds.removeFromBottom (12);
+    urlEditor.setBounds (bounds.removeFromBottom (72));
+    pasteSectionLabel.setBounds (bounds.removeFromBottom (26));
+    bounds.removeFromBottom (6);
+    resultsList.setBounds (bounds);
+}
+
+juce::String UrlImportDialog::getTooltipForRow (int rowNumber)
+{
+    if (rowNumber >= 0 && rowNumber < searchResults.size())
+        if (auto* object = searchResults[rowNumber].getDynamicObject())
+            return object->getProperty ("title").toString();
+    return {};
 }
 
 int UrlImportDialog::getNumRows()
@@ -458,7 +522,7 @@ void UrlImportDialog::paintListBoxItem (int rowNumber, juce::Graphics& g, int wi
 
     g.setColour (Theme::textMuted());
     g.setFont (Theme::bodyFont (11.5f));
-    g.drawFittedText (meta.joinIntoString ("  ·  "), bounds, juce::Justification::centredLeft, 1);
+    g.drawFittedText (meta.joinIntoString (juce::String::fromUTF8 ("  ·  ")), bounds, juce::Justification::centredLeft, 1);
 }
 
 void UrlImportDialog::selectedRowsChanged (int)
@@ -468,7 +532,7 @@ void UrlImportDialog::selectedRowsChanged (int)
 
 void UrlImportDialog::startSearch()
 {
-    if (onSearch == nullptr)
+    if (onSearch == nullptr || ! searchButton.isEnabled())
         return;
 
     const auto query = searchEditor.getText().trim();
@@ -476,6 +540,10 @@ void UrlImportDialog::startSearch()
         return;
 
     const auto source = searchSourceBox.getSelectedId() == 2 ? juce::String ("bilibili") : juce::String ("youtube");
+    searchResults.clear();
+    resultsList.deselectAllRows();
+    resultsList.updateContent();
+    searchStatusLabel.setTooltip ({});
     searchButton.setEnabled (false);
     searchButton.setButtonText (Strings::tr ("Searching..."));
     searchStatusLabel.setText (Strings::tr ("Searching..."), juce::dontSendNotification);
@@ -513,7 +581,10 @@ void UrlImportDialog::applySearchError (const juce::String& error)
 {
     searchButton.setEnabled (true);
     searchButton.setButtonText (Strings::tr ("Search"));
-    searchStatusLabel.setText (Strings::tr ("Search failed: ") + error.substring (0, 160), juce::dontSendNotification);
+    searchStatusLabel.setTooltip (error);
+    searchStatusLabel.setText (Strings::isChineseLocale() ? juce::String::fromUTF8 ("搜索失败。请检查网络连接或直接粘贴链接。")
+                                                         : "Search failed. Check your connection or paste links below.",
+                               juce::dontSendNotification);
 }
 
 void UrlImportDialog::closeDialog (int resultCode)
@@ -549,9 +620,41 @@ void UrlImportDialog::closeDialog (int resultCode)
         dialog->exitModalState (resultCode);
 }
 
+void UrlImportDialog::checkConverter()
+{
+    converterReady = hasFfmpeg();
+    recheckButton.setVisible (! converterReady);
+    refreshButtonStates();
+}
+
 void UrlImportDialog::refreshButtonStates()
 {
-    const auto hasPasted = urlEditor.getText().trim().isNotEmpty();
-    const auto hasSelection = resultsList.getSelectedRows().size() > 0;
-    importButton.setEnabled (hasPasted || hasSelection);
+    const auto zh = Strings::isChineseLocale();
+    const auto lines = juce::StringArray::fromLines (urlEditor.getText());
+    auto hasPasted = false;
+    auto invalid = false;
+    for (const auto& line : lines)
+    {
+        const auto url = line.trim();
+        if (url.isEmpty())
+            continue;
+        hasPasted = true;
+        if ((! url.startsWithIgnoreCase ("https://") && ! url.startsWithIgnoreCase ("http://"))
+            || juce::URL (url).getDomain().isEmpty())
+            invalid = true;
+    }
+
+    juce::String message;
+    if (! converterReady)
+        message = zh ? juce::String::fromUTF8 ("MP3、WAV 和 FLAC 均需 ffmpeg。请在终端运行 brew install ffmpeg 后重新检测。")
+                     : "MP3, WAV and FLAC require ffmpeg. Run brew install ffmpeg in Terminal, then check again.";
+    else if (invalid)
+        message = zh ? juce::String::fromUTF8 ("每行请输入一个完整的 http:// 或 https:// 链接。")
+                     : "Enter one complete http:// or https:// link per line.";
+    else
+        message = zh ? juce::String::fromUTF8 ("已检测到 ffmpeg，可导入 MP3、WAV 和 FLAC。")
+                     : "ffmpeg is ready for MP3, WAV and FLAC.";
+    noteLabel.setText (message, juce::dontSendNotification);
+    noteLabel.setColour (juce::Label::textColourId, converterReady && ! invalid ? Theme::textMuted() : Theme::danger());
+    importButton.setEnabled (converterReady && ! invalid && (hasPasted || resultsList.getNumSelectedRows() > 0));
 }

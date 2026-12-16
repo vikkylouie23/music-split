@@ -27,6 +27,7 @@ public:
     void setPlayheadSeconds (double seconds, double durationSeconds);
     void setLoopRegion (double startSeconds, double endSeconds);
     void clearLoopRegion();
+    bool markLoopPoint (bool isStart, bool disableSnap = false);
     void setWaveformAppearance (juce::Colour colour, float fillAlpha, float strokeAlpha = 0.8f);
     void setShowContainerChrome (bool shouldShow);
     void setShowOutline (bool shouldShow);
@@ -51,7 +52,7 @@ private:
     void invalidateWaveformCache();
     juce::Rectangle<int> createPlayheadRepaintBounds (double seconds, double duration) const;
     void seekToSeconds (double seconds);
-    void publishKeyboardLoopRegion (double startSeconds, double endSeconds);
+    void publishKeyboardLoopRegion (double startSeconds, double endSeconds, bool disableSnap);
     void paintBeatGrid (juce::Graphics& g, juce::Rectangle<float> area) const;
     bool beginBeatGridDrag (const juce::MouseEvent& event);
     void updateBeatGridDrag (const juce::MouseEvent& event);

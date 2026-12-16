@@ -48,7 +48,7 @@ public:
             }
             juce::Thread::sleep (50);
         }
-        // Proceed unlocked rather than blocking the message thread forever.
+
     }
 
     ~ScopedHistoryLock()
@@ -64,6 +64,8 @@ public:
     bool isLocked() const noexcept { return locked; }
 
 private:
+    inline static juce::CriticalSection processLock;
+    const juce::ScopedLock localLock { processLock };
     int fd = -1;
     bool locked = false;
 };
@@ -75,7 +77,7 @@ bool writeHistoryAtomically (const juce::File& target, const juce::String& text)
     if (! temp.replaceWithText (text))
         return false;
 
-    if (! temp.moveFileTo (target))
+    if (! temp.replaceFileIn (target))
     {
         temp.deleteFile();
         return false;
@@ -100,12 +102,13 @@ bool TrackDatabase::refreshFromHistory()
         const auto changed = ! tracks.empty();
         tracks.clear();
         historyLastModified = {};
-        writeCache();
+        if (changed)
+            writeCache();
         return changed;
     }
 
     const auto modified = historyFile.getLastModificationTime();
-    if (modified == historyLastModified && ! tracks.empty())
+    if (modified == historyLastModified)
         return false;
 
     const auto parsed = juce::JSON::parse (historyFile.loadFileAsString());
@@ -148,6 +151,8 @@ bool TrackDatabase::deleteTrackById (const juce::String& trackId)
         return false;
 
     const ScopedHistoryLock historyLock (historyFile);
+    if (! historyLock.isLocked())
+        return false;
 
     const auto parsed = juce::JSON::parse (historyFile.loadFileAsString());
     auto* array = parsed.getArray();
@@ -180,6 +185,47 @@ bool TrackDatabase::deleteTrackById (const juce::String& trackId)
     historyLastModified = {};
     refreshFromHistory();
     return true;
+}
+
+bool TrackDatabase::saveWorkspace (const juce::File& historyFile, const juce::String& entryKey,
+                                   const juce::var& snapshot)
+{
+    auto* update = snapshot.getDynamicObject();
+    if (entryKey.isEmpty() || update == nullptr || ! historyFile.existsAsFile())
+        return false;
+
+    const ScopedHistoryLock historyLock (historyFile);
+    if (! historyLock.isLocked())
+        return false;
+
+    const auto history = juce::JSON::parse (historyFile.loadFileAsString());
+    auto* entries = history.getArray();
+    if (entries == nullptr)
+        return false;
+
+    // Always modify a fresh copy under the same lock as Python. Other jobs
+    // may have been added or removed since the editor last loaded the list.
+    for (const auto* field : { "id", "input_md5" })
+        for (const auto& entry : *entries)
+        {
+            auto* object = entry.getDynamicObject();
+            if (object == nullptr || object->getProperty (field).toString() != entryKey)
+                continue;
+
+            auto workspace = object->getProperty ("workspace");
+            if (workspace.getDynamicObject() == nullptr)
+                workspace = juce::var (new juce::DynamicObject());
+            auto* existing = workspace.getDynamicObject();
+            if ((juce::int64) existing->getProperty ("revision") > (juce::int64) update->getProperty ("revision"))
+                return true;
+
+            for (const auto& property : update->getProperties())
+                existing->setProperty (property.name, property.value);
+            object->setProperty ("workspace", workspace);
+            object->setProperty ("workspace_updated_at", (double) juce::Time::currentTimeMillis() / 1000.0);
+            return writeHistoryAtomically (historyFile, juce::JSON::toString (history, true));
+        }
+    return false;
 }
 
 const std::vector<TrackMetadata>& TrackDatabase::getTracks() const noexcept
@@ -236,6 +282,7 @@ TrackMetadata TrackDatabase::trackFromHistoryEntry (const juce::var& entry)
     track.stemCount = (int) object->getProperty ("stem_count");
     track.guitarDetailCount = (int) object->getProperty ("guitar_detail_count");
     track.success = (bool) object->getProperty ("success");
+    track.workspace = object->getProperty ("workspace");
     track.status = track.success ? "Ready" : "Failed";
     track.separationDate = timeFromUnixSeconds (object->getProperty ("created_at"));
 
@@ -282,6 +329,7 @@ juce::var TrackDatabase::trackToVar (const TrackMetadata& track)
     object->setProperty ("stemCount", track.stemCount);
     object->setProperty ("guitarDetailCount", track.guitarDetailCount);
     object->setProperty ("success", track.success);
+    object->setProperty ("workspace", track.workspace);
     return juce::var (object.release());
 }
 
@@ -308,6 +356,7 @@ TrackMetadata TrackDatabase::trackFromVar (const juce::var& trackVar)
     track.stemCount = (int) object->getProperty ("stemCount");
     track.guitarDetailCount = (int) object->getProperty ("guitarDetailCount");
     track.success = (bool) object->getProperty ("success");
+    track.workspace = object->getProperty ("workspace");
     return track;
 }
 

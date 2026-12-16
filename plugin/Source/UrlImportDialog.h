@@ -77,21 +77,25 @@ private:
     int getNumRows() override;
     void paintListBoxItem (int rowNumber, juce::Graphics&, int width, int height, bool rowIsSelected) override;
     void selectedRowsChanged (int lastRowSelected) override;
+    juce::String getTooltipForRow (int rowNumber) override;
 
     void startSearch();
     void applySearchResults (const juce::Array<juce::var>& results);
     void applySearchError (const juce::String& error);
     void closeDialog (int resultCode);
     void refreshButtonStates();
+    void checkConverter();
 
     Theme::StudioLookAndFeel lookAndFeel;
 
     juce::Label titleLabel;
     juce::Label subtitleLabel;
-    juce::Label urlLabel;
     juce::Label pasteSectionLabel;
     juce::Label formatLabel;
     juce::Label noteLabel;
+    juce::Label privacyLabel;
+    juce::TextButton recheckButton;
+    bool converterReady = false;
     juce::Label searchStatusLabel;
     juce::TextEditor searchEditor;
     juce::ComboBox searchSourceBox;

@@ -3,13 +3,14 @@
 #include <juce_core/juce_core.h>
 #include <juce_events/juce_events.h>
 
-#include <optional>
 
-class BackendBridge : private juce::Timer
+
+class BackendBridge : private juce::Timer, private juce::Thread
 {
 public:
     struct Request
     {
+        juce::String jobId;
         juce::File inputFile;
         juce::File outputDirectory;
         juce::String preset { "ultra-clean" };
@@ -29,12 +30,13 @@ public:
         juce::String phase { "idle" };
         juce::String message { "Choose a song file, then run the offline split." };
         juce::String error;
+        juce::String jobId;
         juce::File inputFile;
         juce::File outputDirectory;
         juce::File statusFile;
         juce::File manifestFile;
         juce::File logFile;
-        juce::String resultSummary;
+        juce::String resultSummary, provider, warning;
         double updatedAt = 0.0;
         double progress = 0.0;
         bool running = false;
@@ -59,6 +61,7 @@ public:
     void addListener (Listener* listener);
     void removeListener (Listener* listener);
 
+    static juce::File resolvePluginResourcesDirectory();
     // Returns lib/pythonX.Y/site-packages under the given runtime lib dir.
     static juce::File findSitePackagesUnder (const juce::File& libRoot);
 
@@ -71,7 +74,7 @@ private:
     void stopOutputReader();
     void terminateChildProcess();
     void cleanupTempJobDir();
-    juce::File resolvePluginResourcesDirectory() const;
+
     juce::File resolveBackendPythonRoot() const;
     juce::File resolveModelsRoot() const;
     juce::File resolveBundledSitePackagesRoot() const;
@@ -79,19 +82,21 @@ private:
     juce::File resolvePythonExecutable() const;
     juce::StringArray buildCommandLine (const Request& request, const juce::File& pythonRoot) const;
 
-    // Daemon mode: a persistent `guitar-stem-split serve` process keeps model
-    // weights loaded across jobs. Any daemon failure falls back to the classic
-    // per-job child process.
+    void run() override;
+    void fail (const juce::String& reason);
+    void readSnapshot (const juce::DynamicObject&, bool daemon);
+    Request currentRequest;
+    Status published;
+    std::atomic<bool> cancelRequested { false };
+    const juce::String token { juce::Uuid().toString() };
     void initialiseStatusFor (const Request& request);
-    void startDirectProcessLocked (const Request& request);
+    void startDirectProcess (const Request& request);
     int resolveDaemonPort() const;
     bool daemonHealthCheck (int timeoutMs) const;
     bool startDaemonProcess();
     bool submitDaemonJob (const Request& request);
     void pollDaemonJob();
-    void requestDaemonJobCancel();
     void shutdownDaemon();
-    void fallbackToDirectProcess (const Request& request);
 
     mutable juce::CriticalSection lock;
     std::unique_ptr<juce::ChildProcess> childProcess;
@@ -109,11 +114,7 @@ private:
     bool logDirectoryEnsured = false;
 
     std::unique_ptr<juce::ChildProcess> daemonProcess;
-    std::optional<Request> pendingDaemonRequest;
-    juce::String daemonJobId;
     int daemonPort = 0;
-    bool daemonStarting = false;
-    juce::uint32 daemonStartAttemptMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BackendBridge)
 };

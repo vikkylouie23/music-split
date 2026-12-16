@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,9 +9,26 @@ import numpy as np
 import soundfile as sf
 
 from guitar_stem_split.preview_stretch import load_audio_for_stretch, stretch_audio
+from guitar_stem_split.audio_io import load_audio, read_samples
 
 
 class PreviewStretchTests(unittest.TestCase):
+    @unittest.skipUnless(Path("/usr/bin/afconvert").is_file(), "Requires macOS AudioToolbox")
+    def test_real_aac_m4a_decodes_for_preview_and_separation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "tone.wav"
+            encoded = Path(temp_dir) / "试听 220.m4a"
+            sf.write(source, 0.2 * np.sin(220 * 2 * np.pi * np.arange(44100) / 44100), 44100)
+            subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac", source, encoded], check=True)
+            preview, sr = load_audio_for_stretch(encoded)
+            decoded, _ = load_audio(encoded)
+            self.assertEqual(sr, 44100)
+            self.assertEqual(decoded.shape, (2, preview.shape[1]))
+            self.assertGreater(float(decoded.abs().max()), 0.1)
+            np.testing.assert_allclose(decoded[0].numpy(), preview[0], atol=1e-5)
+            limited, _ = read_samples(encoded, max_seconds=0.25)
+            self.assertEqual(len(limited), 11025)
+
     def test_load_audio_for_stretch_promotes_mono_to_channels_first(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             input_path = Path(temp_dir) / "mono.wav"

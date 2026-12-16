@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
+import uuid
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -10,7 +13,7 @@ import librosa
 import numpy as np
 import torch
 
-from .audio_io import load_audio, save_audio
+from .audio_io import load_audio, read_samples, save_audio
 from .config import AppConfig, RuntimeOptions, SUPPORTED_INPUT_SUFFIXES
 from .devices import resolve_device
 from .history import history_file
@@ -19,7 +22,7 @@ from .mid_side import encode_mid_side, stereo_width
 from .model_pool import ModelPool
 from .models import BandSplitSeparator, BSRoformerStage, MvsepLeadRhythmClient, create_stem_separator
 from .one_click import resolve_preset
-from .status import StatusReporter
+from .status import PipelineCancelledError, StatusReporter
 
 
 def _format_key_name(index: int, minor: bool) -> str:
@@ -30,7 +33,9 @@ def _format_key_name(index: int, minor: bool) -> str:
 def estimate_track_metadata(input_file: Path, logger: SessionLogger) -> dict[str, str]:
     try:
         # Keep analysis light enough for interactive use while still being musically useful.
-        audio, sample_rate = librosa.load(input_file.as_posix(), sr=22050, mono=True, duration=150.0)
+        samples, sr = read_samples(input_file, max_seconds=150.0)
+        sample_rate = 22050
+        audio = librosa.resample(samples.mean(axis=1), orig_sr=sr, target_sr=sample_rate)
         if audio.size == 0:
             return {"bpm": "", "key": ""}
 
@@ -150,6 +155,23 @@ def create_becruily_guitar_stage(
     return BSRoformerStage(becruily_config, becruily_runtime, reporter)
 
 
+def _publish_manifest(path: Path, manifest: dict) -> None:
+    # Publish complete JSON in one operation without replacing another job.
+    encoded = json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False).encode()
+    with tempfile.NamedTemporaryFile(dir=path.parent) as temp:
+        temp.write(encoded)
+        temp.flush()
+        os.fsync(temp.fileno())
+        try:
+            os.link(temp.name, path)
+        except FileExistsError:
+            raise
+        except OSError:
+            # External volumes such as exFAT may not support hard links.
+            with path.open("xb") as handle:
+                handle.write(encoded)
+
+
 def run_pipeline(
     input_file: Path,
     output_dir: Path,
@@ -160,17 +182,96 @@ def run_pipeline(
     manifest_file: Path | None = None,
     log_file: Path | None = None,
     model_pool: ModelPool | None = None,
-) -> dict[str, str]:
+    reporter: StatusReporter | None = None,
+) -> dict:
+    """Render in a private directory so cleanup can never delete previous exports."""
     config = config or AppConfig()
     runtime = runtime or RuntimeOptions()
-    reporter = StatusReporter(status_file)
+    own_reporter = reporter is None
+    reporter = reporter or StatusReporter(status_file, job_id=uuid.uuid4().hex)
     reporter.attach_log_file(log_file)
+    logger = SessionLogger(log_file)
+    output_dir = output_dir.resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_dir, prefix=".separating-") as temp:
+        stage = Path(temp)
+        manifest = _render_pipeline(
+            input_file.resolve(), stage, config=config, runtime=runtime,
+            reporter=reporter, log_file=log_file, model_pool=model_pool,
+        )
+        if not manifest["stems"] and not manifest["guitar_detail"]:
+            raise RuntimeError("Separation did not produce any audio files.")
+        for field in ("stems", "guitar_detail", "becruily_guitar_files"):
+            for path in manifest[field].values():
+                source = Path(path).resolve()
+                source.relative_to(stage)
+                if not source.is_file() or source.stat().st_size == 0:
+                    raise RuntimeError(f"Missing or empty export: {path}")
+
+        reporter.raise_if_cancelled()
+        # Reserve the first export layout for backwards compatibility. Concurrent
+        # jobs and requests reusing a directory get a distinct version instead.
+        lock = output_dir / ".gss-publishing"
+        try:
+            lock.mkdir()
+        except FileExistsError:
+            claimed = False
+        else:
+            claimed = True
+        try:
+            reserved = ("stems", "guitar_detail", "debug", "manifest.json")
+            destination = output_dir
+            if not claimed or any((output_dir / n).exists() or (output_dir / n).is_symlink() for n in reserved):
+                destination = output_dir / f"run-{reporter.job_id or uuid.uuid4().hex}"
+                destination.mkdir()
+            if runtime.write_manifest:
+                if not manifest_file or manifest_file.absolute() == output_dir / "manifest.json":
+                    manifest_file = destination / "manifest.json"
+            elif own_reporter:
+                manifest_file = None
+            if manifest_file is not None:
+                manifest_file = manifest_file.absolute()
+                manifest_file.parent.mkdir(parents=True, exist_ok=True)
+                if manifest_file.exists() or manifest_file.is_symlink():
+                    raise FileExistsError(f"Manifest already exists: {manifest_file}")
+
+            manifest.update(output_dir=str(destination), job_id=reporter.job_id,
+                            manifest_file=str(manifest_file) if manifest_file else "")
+            for field in ("stems", "guitar_detail", "becruily_guitar_files"):
+                manifest[field] = {
+                    name: str(destination / Path(path).relative_to(stage))
+                    for name, path in manifest[field].items()
+                }
+            for folder in stage.iterdir():
+                folder.rename(destination / folder.name)
+            if manifest_file:
+                _publish_manifest(manifest_file, manifest)
+                logger.log(f"Manifest written to {manifest_file}")
+        finally:
+            if claimed:
+                lock.rmdir()
+    if own_reporter:
+        reporter.write(
+            phase="done", message="Stage 4/4: Separation finished", progress=1.0,
+            running=False, finished=True, output_dir=manifest["output_dir"],
+            manifest_file=manifest["manifest_file"], provider=manifest["guitar_split"]["provider"],
+            warning=manifest["guitar_split"].get("warning", ""),
+        )
+    logger.log("Pipeline done.")
+    return manifest
+
+
+def _render_pipeline(
+    input_file: Path, output_dir: Path, *, config: AppConfig,
+    runtime: RuntimeOptions, reporter: StatusReporter,
+    log_file: Path | None, model_pool: ModelPool | None,
+) -> dict:
     logger = SessionLogger(log_file)
     started_at = time.time()
 
     if input_file.suffix.lower() not in SUPPORTED_INPUT_SUFFIXES:
         raise ValueError(f"Unsupported file format: {input_file.suffix}")
-    if not input_file.exists():
+    if not input_file.is_file():
         raise FileNotFoundError(input_file)
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -190,7 +291,7 @@ def run_pipeline(
     stems: dict[str, Path] = {}
     processing_stems: dict[str, Path] = {}
     becruily_guitar_files: dict[str, Path] = {}
-    guitar_detail_metadata: dict[str, object] = {"provider": "local-bandsplit", "applied": False}
+    guitar_detail_metadata: dict[str, object] = {"provider": "none", "applied": False}
     guitar_detail: dict[str, Path] = {}
 
     def run_local_guitar_split(reason: str) -> None:
@@ -203,14 +304,17 @@ def run_pipeline(
             band_separator = BandSplitSeparator(config, preset, reporter, device, runtime.output_format, runtime.mp3_bitrate_kbps)
         guitar_source = resolve_local_guitar_source(input_file, stems, runtime, processing_stems)
         guitar_detail = band_separator.separate(guitar_source, output_dir / "guitar_detail", stem_prefix=input_file.stem)
-        guitar_detail_metadata = {"provider": "local-bandsplit", "applied": True, "reason": reason}
+        guitar_detail_metadata = {"provider": band_separator.provider, "applied": True, "reason": reason}
 
-    should_run_demucs = runtime.process_mode in {"full", "stems-only"} or (
-        runtime.process_mode == "guitar-only" and runtime.guitar_splitter == "local"
-    )
+    # "auto" stays offline even if a saved token exists. Upload requires an
+    # explicit cloud choice and a usable credential before expensive work.
+    mvsep = None
+    if runtime.process_mode != "stems-only" and runtime.guitar_splitter == "mvsep":
+        mvsep = MvsepLeadRhythmClient(config, runtime, reporter)
+        mvsep.require_api_token()
 
     demucs_output_dir = output_dir / "stems"
-    if should_run_demucs:
+    if runtime.process_mode != "guitar-only" or mvsep is None:
         reporter.raise_if_cancelled()
         stem_separator = create_stem_separator(config, runtime, reporter, model_pool=model_pool)
         separation_result = stem_separator.separate(input_file, demucs_output_dir)
@@ -235,29 +339,31 @@ def run_pipeline(
 
     if runtime.process_mode != "stems-only":
         reporter.raise_if_cancelled()
-        if runtime.guitar_splitter != "local":
+        if mvsep is not None:
             try:
-                mvsep = MvsepLeadRhythmClient(config, runtime, reporter)
-                mvsep_result = mvsep.separate(
-                    input_file=input_file,
-                    output_dir=output_dir / "guitar_detail",
-                )
-                if mvsep_result is not None:
-                    guitar_detail = mvsep_result["files"]
-                    guitar_detail_metadata = dict(mvsep_result["metadata"])
-                    logger.log(f"MVSep guitar split complete. Hash={guitar_detail_metadata.get('hash')}")
-                else:
-                    run_local_guitar_split("mvsep unavailable; used local fallback")
-                    logger.log("MVSep unavailable, used local guitar split fallback.")
+                result = mvsep.separate(input_file=input_file, output_dir=output_dir / "guitar_detail")
+                if not result:
+                    raise RuntimeError("MVSep did not return audio.")
+                guitar_detail = result["files"]
+                guitar_detail_metadata = dict(result["metadata"])
+            except PipelineCancelledError:
+                raise
             except Exception as exc:
-                if runtime.guitar_splitter == "mvsep":
+                reporter.raise_if_cancelled()
+                if not stems:
                     raise
-                run_local_guitar_split(f"mvsep failed; used local fallback: {exc}")
-                logger.log(f"MVSep failed, fell back to local guitar split: {exc}")
+                # Never discard completed local stems or retry a paid upload.
+                shutil.rmtree(output_dir / "guitar_detail", ignore_errors=True)
+                guitar_detail = {}
+                warning = f"MVSep failed ({type(exc).__name__}). Local stems were saved without lead/rhythm."
+                guitar_detail_metadata = {"provider": "none", "applied": False, "warning": warning}
+                logger.log(warning)
         else:
-            run_local_guitar_split("guitar splitter forced to local")
-            logger.log("Guitar splitter forced to local.")
+            if "guitar" not in stems:
+                raise RuntimeError("Local guitar separation produced no guitar stem.")
+            run_local_guitar_split("offline local split")
 
+    reporter.raise_if_cancelled()
     if runtime.export_mid_side_debug and "guitar" in stems:
         guitar_debug_source = processing_stems.get("guitar", stems["guitar"])
         guitar_audio, sr = load_audio(guitar_debug_source, config.model.sample_rate)
@@ -266,6 +372,7 @@ def run_pipeline(
         save_audio(debug_dir / "guitar_mid.wav", torch.stack([mid, mid], dim=0), sr, runtime.mp3_bitrate_kbps)
         save_audio(debug_dir / "guitar_side.wav", torch.stack([side, side], dim=0), sr, runtime.mp3_bitrate_kbps)
 
+    reporter.raise_if_cancelled()
     track_metadata = estimate_track_metadata(input_file, logger)
 
     reporter.raise_if_cancelled()
@@ -315,47 +422,28 @@ def run_pipeline(
             "total_seconds": round(time.time() - started_at, 3),
             "process_mode": runtime.process_mode,
             "splitter": runtime.guitar_splitter,
+            "provider": guitar_detail_metadata["provider"],
             "output_format": runtime.output_format,
         },
     }
 
-    manifest_path = manifest_file or output_dir / "manifest.json"
-    if not runtime.write_manifest:
-        manifest_path = None
-
+    # output_dir here belongs exclusively to this render.
     if not runtime.keep_intermediate:
         for intermediate_dir in (
             output_dir / "stems" / "_demucs_raw",
             output_dir / "stems" / "_bs_roformer_raw",
             output_dir / "stems" / "_bs_roformer_tmp",
             output_dir / "guitar_detail" / "_mvsep_raw",
+            output_dir / "stems" / "_becruily_guitar" / "_bs_roformer_tmp",
+            output_dir / "stems" / "_becruily_guitar" / "_bs_roformer_raw",
         ):
             if intermediate_dir.exists():
-                shutil.rmtree(intermediate_dir, ignore_errors=True)
+                shutil.rmtree(intermediate_dir)
                 logger.log(f"Removed intermediate directory {intermediate_dir}")
 
         if runtime.process_mode == "guitar-only" and (output_dir / "stems").exists():
-            shutil.rmtree(output_dir / "stems", ignore_errors=True)
+            shutil.rmtree(output_dir / "stems")
             manifest["stems"] = {}
             logger.log("Removed stem exports because process_mode=guitar-only and keep_intermediate=False")
 
-    if runtime.write_manifest and manifest_path is not None:
-        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        logger.log(f"Manifest written to {manifest_path}")
-
-    reporter.write(
-        phase="done",
-        message="Stage 4/4: Separation finished",
-        progress=1.0,
-        running=False,
-        finished=True,
-        failed=False,
-        summary=(
-            f"Done in {round(time.time() - started_at, 1)}s"
-            f" | mode={runtime.process_mode}"
-            f" | splitter={runtime.guitar_splitter}"
-            f" | format={runtime.output_format}"
-        ),
-    )
-    logger.log("Pipeline done.")
     return manifest

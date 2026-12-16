@@ -12,12 +12,12 @@ constexpr double clickLengthSeconds = 0.035;
 constexpr float beatGain = 0.38f;
 constexpr float accentGain = 0.48f;
 constexpr float downbeatGain = 0.55f;
-constexpr double providerDriftToleranceSeconds = 0.015;
 constexpr int maxPatternGroups = 16;
 constexpr int maxPatternTotalBeats = 64;
 
 void renderClick (juce::AudioBuffer<float>& buffer,
                   int startSample,
+                  int firstFrame,
                   int numSamples,
                   double sampleRate,
                   double frequency,
@@ -33,7 +33,7 @@ void renderClick (juce::AudioBuffer<float>& buffer,
         if (index >= totalSamples)
             break;
 
-        const auto t = (double) i / sampleRate;
+        const auto t = (double) (i + firstFrame) / sampleRate;
         const auto envelope = std::exp (-t * 95.0) * (t < clickLengthSeconds ? 1.0 : 0.0);
         const auto sample = (float) (gain * envelope * std::sin (2.0 * juce::MathConstants<double>::pi * frequency * t));
         left[index] += sample;
@@ -87,6 +87,9 @@ struct MetronomeAudioSource::Impl
     int patternTotalBeats = 4;
     double sampleRate = 44100.0;
     double positionSeconds = 0.0;
+    double previousProviderPosition = 0.0;
+    double previousBlockDuration = 0.0;
+    double providerRate = 1.0;
     bool prepared = false;
 
     int accentLevelForBeat (long long beatIndex) const
@@ -110,7 +113,6 @@ struct MetronomeAudioSource::Impl
     void start()
     {
         const juce::ScopedLock sl (lock);
-        positionSeconds = positionProvider ? positionProvider() : 0.0;
         playing.store (true);
     }
 
@@ -123,12 +125,14 @@ struct MetronomeAudioSource::Impl
     {
         const juce::ScopedLock sl (lock);
         positionSeconds = newPositionSeconds;
+        previousBlockDuration = 0.0;
     }
 
     void prepareToPlay (int, double newSampleRate)
     {
         const juce::ScopedLock sl (lock);
         sampleRate = newSampleRate;
+        previousBlockDuration = 0.0;
         prepared = true;
     }
 
@@ -141,39 +145,54 @@ struct MetronomeAudioSource::Impl
     void getNextAudioBlock (const juce::AudioSourceChannelInfo& info)
     {
         info.clearActiveBufferRegion();
-        if (! playing.load())
-            return;
-
         const juce::ScopedLock sl (lock);
-        if (! prepared || sampleRate <= 0.0)
+        if (playing.load() && prepared && sampleRate > 0.0)
+        {
+            const auto duration = (double) info.numSamples / sampleRate;
+            if (positionProvider)
+            {
+                // Standalone callers provide source seconds at the beginning
+                // of each block. Measure the previous block's slope, ignoring
+                // discontinuities such as seeking or wrapping a loop.
+                positionSeconds = positionProvider();
+                if (previousBlockDuration > 0.0)
+                {
+                    const auto slope = (positionSeconds - previousProviderPosition) / previousBlockDuration;
+                    if (slope >= 0.1 && slope <= 2.0)
+                        providerRate = slope;
+                }
+                previousProviderPosition = positionSeconds;
+                previousBlockDuration = duration;
+            }
+            mixClick (info, positionSeconds, providerRate, false);
+            positionSeconds += duration * providerRate;
+        }
+    }
+
+    void mixClick (const juce::AudioSourceChannelInfo& info, double blockStart, double rate, bool countIn)
+    {
+        const juce::ScopedLock sl (lock);
+        if (! prepared || sampleRate <= 0.0 || (! countIn && ! playing.load()))
             return;
 
-        const auto blockDuration = (double) info.numSamples / sampleRate;
-        const auto blockStart = positionSeconds;
-        const auto blockEnd = positionSeconds + blockDuration;
-        positionSeconds = blockEnd;
-
-        const auto tempo = juce::jmax (20.0, tempoBpm.load());
-        const auto secondsPerBeat = 60.0 / tempo;
-        const auto offsetSeconds = beatOffsetSeconds.load();
-
-        // The -1e-6 on firstBeat keeps a click that lands exactly on a block
-        // boundary (notably the very first beat when playing from position 0
-        // with zero offset) in the current block; the previous block already
-        // excluded it via its own floor epsilon.
-        const auto firstBeat = (long long) std::ceil ((blockStart - offsetSeconds - 1e-6) / secondsPerBeat);
-        const auto lastBeat = (long long) std::floor ((blockEnd - offsetSeconds - 1e-6) / secondsPerBeat);
+        const auto secondsPerBeat = 60.0 / juce::jmax (20.0, tempoBpm.load());
+        const auto offsetSeconds = countIn ? 0.0 : beatOffsetSeconds.load();
+        const auto blockEnd = blockStart + info.numSamples * rate / sampleRate;
+        // Include tails from the previous block. The click's duration and pitch
+        // stay fixed in output seconds even when the practice tempo is slowed.
+        const auto firstBeat = (long long) std::floor ((blockStart - offsetSeconds - clickLengthSeconds * rate) / secondsPerBeat);
+        const auto lastBeat = (long long) std::ceil ((blockEnd - offsetSeconds) / secondsPerBeat);
+        const auto clickFrames = juce::roundToInt (clickLengthSeconds * sampleRate);
 
         for (auto beat = firstBeat; beat <= lastBeat; ++beat)
         {
             const auto beatTime = offsetSeconds + (double) beat * secondsPerBeat;
-            const auto beatOffset = beatTime - blockStart;
-            const auto startSample = juce::roundToInt (beatOffset * sampleRate);
-            const auto remaining = info.numSamples - startSample;
-            if (remaining <= 0)
+            const auto onset = juce::roundToInt ((beatTime - blockStart) * sampleRate / rate);
+            const auto startSample = juce::jmax (0, onset);
+            const auto numSamples = juce::jmin (info.numSamples, onset + clickFrames) - startSample;
+            if (numSamples <= 0)
                 continue;
 
-            const auto numSamples = juce::jmin (remaining, juce::roundToInt (clickLengthSeconds * sampleRate) + 1);
             const auto accentLevel = accentLevelForBeat (beat);
             const auto frequency = accentLevel >= 2 ? downbeatFrequency
                                  : accentLevel == 1 ? accentFrequency
@@ -182,14 +201,7 @@ struct MetronomeAudioSource::Impl
                               : accentLevel == 1 ? accentGain
                                                  : beatGain)
                             * (float) clickVolume.load();
-            renderClick (*info.buffer, startSample, numSamples, sampleRate, frequency, gain);
-        }
-
-        if (positionProvider)
-        {
-            const auto providerPosition = positionProvider();
-            if (std::abs (providerPosition - positionSeconds) > providerDriftToleranceSeconds)
-                positionSeconds = providerPosition;
+            renderClick (*info.buffer, info.startSample + startSample, startSample - onset, numSamples, sampleRate, frequency, gain);
         }
     }
 };
@@ -201,7 +213,14 @@ MetronomeAudioSource::MetronomeAudioSource()
 
 MetronomeAudioSource::~MetronomeAudioSource() = default;
 
-void MetronomeAudioSource::setPositionProvider (PositionProvider provider) { impl->positionProvider = std::move (provider); }
+void MetronomeAudioSource::setPositionProvider (PositionProvider provider)
+{
+    const juce::ScopedLock sl (impl->lock);
+    impl->positionProvider = std::move (provider);
+    impl->previousBlockDuration = 0.0;
+    impl->providerRate = 1.0;
+}
+
 void MetronomeAudioSource::setTempo (double bpm)                            { impl->tempoBpm.store (bpm); }
 double MetronomeAudioSource::getTempo() const noexcept                      { return impl->tempoBpm.load(); }
 
@@ -261,3 +280,105 @@ void MetronomeAudioSource::reset (double positionSeconds)                   { im
 void MetronomeAudioSource::prepareToPlay (int samplesPerBlockExpected, double sampleRate) { impl->prepareToPlay (samplesPerBlockExpected, sampleRate); }
 void MetronomeAudioSource::releaseResources()                               { impl->releaseResources(); }
 void MetronomeAudioSource::getNextAudioBlock (const juce::AudioSourceChannelInfo& info) { impl->getNextAudioBlock (info); }
+
+void MetronomeAudioSource::mixClick (const juce::AudioSourceChannelInfo& info, double position, double rate, bool countIn)
+{
+    impl->mixClick (info, position, rate, countIn);
+}
+
+void PracticePlaybackSource::prepareToPlay (int blockSize, double newSampleRate)
+{
+    const juce::ScopedLock sl (lock);
+    sampleRate = newSampleRate;
+    song.prepareToPlay (blockSize, sampleRate);
+    click.prepareToPlay (blockSize, sampleRate);
+    if (running && onSeek)
+        onSeek (position);
+}
+
+void PracticePlaybackSource::releaseResources()
+{
+    const juce::ScopedLock sl (lock);
+    sampleRate = 0.0;
+    song.releaseResources();
+    click.releaseResources();
+}
+
+void PracticePlaybackSource::start (double lengthSeconds, double countInSeconds)
+{
+    const juce::ScopedLock sl (lock);
+    length = lengthSeconds;
+    countPosition = 0.0;
+    countLength = countInSeconds;
+    running = length > 0.0;
+}
+
+void PracticePlaybackSource::stop()
+{
+    const juce::ScopedLock sl (lock);
+    running = false;
+}
+
+void PracticePlaybackSource::setPosition (double seconds)
+{
+    const juce::ScopedLock sl (lock);
+    position = seconds;
+    if (onSeek)
+        onSeek (position);
+}
+
+void PracticePlaybackSource::setRate (double speed)
+{
+    const juce::ScopedLock sl (lock);
+    rate = juce::jlimit (0.35, 1.0, speed);
+}
+
+void PracticePlaybackSource::setLoop (double startSeconds, double endSeconds)
+{
+    const juce::ScopedLock sl (lock);
+    loopStart = startSeconds;
+    loopEnd = endSeconds;
+}
+
+bool PracticePlaybackSource::isRunning() const    { const juce::ScopedLock sl (lock); return running; }
+bool PracticePlaybackSource::isCountingIn() const { const juce::ScopedLock sl (lock); return running && countPosition < countLength; }
+double PracticePlaybackSource::getPosition() const { const juce::ScopedLock sl (lock); return position; }
+
+void PracticePlaybackSource::getNextAudioBlock (const juce::AudioSourceChannelInfo& info)
+{
+    info.clearActiveBufferRegion();
+    const juce::ScopedLock sl (lock);
+    if (sampleRate <= 0.0)
+        return;
+
+    int written = 0;
+    while (running && written < info.numSamples)
+    {
+        const auto counting = countPosition < countLength;
+        const auto looping = loopStart >= 0.0 && loopEnd <= length && loopEnd - loopStart >= 0.01;
+        auto& cursor = counting ? countPosition : position;
+        const auto end = counting ? countLength : (looping ? loopEnd : length);
+        const auto remaining = std::llround ((end - cursor) * sampleRate / rate);
+        const auto frames = (int) juce::jmin<long long> (info.numSamples - written, remaining);
+        if (frames > 0)
+        {
+            const juce::AudioSourceChannelInfo block (info.buffer, info.startSample + written, frames);
+            if (! counting)
+                song.getNextAudioBlock (block);
+            click.mixClick (block, cursor, rate, counting);
+            cursor += frames * rate / sampleRate;
+            written += frames;
+        }
+
+        if (frames >= remaining)
+        {
+            cursor = end;
+            if (counting)
+                continue;
+            if (looping)
+                setPosition (loopStart);
+            else
+                running = false;
+        }
+    }
+}

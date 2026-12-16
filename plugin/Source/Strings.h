@@ -12,5 +12,7 @@ juce::String get (const char* key, const juce::String& englishFallback);
 // English text when no translation exists.
 juce::String tr (const juce::String& englishText);
 
+inline juce::String tr (const char* utf8) { return tr (juce::String::fromUTF8 (utf8)); }
+
 bool isChineseLocale();
 }

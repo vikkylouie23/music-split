@@ -1,6 +1,7 @@
 #include "SplitConfigurationDialog.h"
 
 #include "Strings.h"
+#include "BackendBridge.h"
 
 namespace
 {
@@ -58,22 +59,14 @@ bool isMelWorkflow (const SplitConfiguration& configuration)
     return configuration.modelPreset == melBandRoformerGuitarModelPreset;
 }
 
-juce::String workflowActionLabel (const SplitConfiguration& configuration)
-{
-    if (isMelWorkflow (configuration))
-        return Strings::tr ("Start Mel Guitar + Lead/Rhythm");
-    if (configuration.processMode == "stems-only")
-        return Strings::tr ("Start Split To 6 Stems");
-    return Strings::tr ("Start Split To 6 Stems + Lead/Rhythm");
 }
-} // namespace
 
 SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialConfiguration)
     : configuration (std::move (initialConfiguration))
 {
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
-    setSize (760, 660);
+    setSize (760, 548);
 
     if (configuration.inputFile.existsAsFile() && configuration.outputDirectory == juce::File())
         configuration.outputDirectory = defaultOutputDirectoryForInput (configuration.inputFile);
@@ -83,7 +76,7 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
     titleLabel.setColour (juce::Label::textColourId, Theme::text());
     addAndMakeVisible (titleLabel);
 
-    subtitleLabel.setText (Strings::tr ("Configure a new separation task and add it to the track explorer."), juce::dontSendNotification);
+    subtitleLabel.setText (Strings::tr ("Each split is saved in a new folder. Your previous exports stay intact."), juce::dontSendNotification);
     styleDialogLabel (subtitleLabel, 14.0f, Theme::textMuted());
     addAndMakeVisible (subtitleLabel);
 
@@ -119,7 +112,15 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
     fasterButton.setButtonText (Strings::tr ("Faster"));
     stemsOnlyButton.setButtonText (Strings::tr ("6 Stems Only"));
     melGuitarButton.setButtonText (Strings::tr ("Mel Guitar + Lead/Rhythm"));
-    fullSplitButton.setButtonText (Strings::tr ("6 Stems + Lead/Rhythm"));
+    fullSplitButton.setButtonText (Strings::tr ("Local 6 + 2"));
+    melGuitarButton.setButtonText (Strings::tr ("Guitar only · 2"));
+    cloudButton.setButtonText (Strings::tr ("MVSep · Cloud"));
+    consent.setButtonText (Strings::tr ("Upload the entire song to MVSep and use account credits"));
+    styleDialogLabel (workflowHint, 14.f, Theme::textMuted());
+    addAndMakeVisible (workflowHint);
+    addAndMakeVisible (cloudButton);
+    addChildComponent (consent);
+    consent.onClick = [this] { refreshButtonStates(); };
     startButton.setButtonText (Strings::tr ("Start"));
     cancelButton.setButtonText (Strings::tr ("Cancel"));
 
@@ -169,6 +170,14 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
     {
         configuration.modelPreset = defaultModelPreset;
         configuration.processMode = "full";
+        configuration.guitarSplitter = "local";
+        refreshButtonStates();
+        updateStartButtonLabel();
+    };
+    cloudButton.onClick = [this]
+    {
+        configuration.modelPreset = defaultModelPreset;
+        configuration.processMode = "full";
         configuration.guitarSplitter = "mvsep";
         refreshButtonStates();
         updateStartButtonLabel();
@@ -188,7 +197,8 @@ SplitConfigurationDialog::SplitConfigurationDialog (SplitConfiguration initialCo
 
     startButton.onClick = [this]
     {
-        if (! configuration.inputFile.existsAsFile())
+        refreshButtonStates();
+        if (! startButton.isEnabled())
             return;
 
         if (onStart != nullptr)
@@ -215,88 +225,51 @@ SplitConfigurationDialog::~SplitConfigurationDialog()
 
 void SplitConfigurationDialog::paint (juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
-    g.setColour (Theme::panelRaised().interpolatedWith (Theme::panel(), 0.40f));
-    g.fillRoundedRectangle (bounds, 18.0f);
-    g.setColour (Theme::hairline().withAlpha (0.85f));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), 18.0f, 1.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.05f));
-    g.drawRoundedRectangle (bounds.reduced (2.0f), 16.0f, 1.0f);
+    g.fillAll (Theme::panel());
 }
 
 void SplitConfigurationDialog::resized()
 {
-    constexpr int sidePadding = 24;
-    constexpr int labelHeight = 18;
-    constexpr int pathHeight = 64;
-    constexpr int standardButtonHeight = 42;
-    constexpr int workflowButtonHeight = 50;
-    constexpr int sectionGap = 6;
-    constexpr int rowGap = 8;
-
-    auto bounds = getLocalBounds().reduced (sidePadding);
-    auto footer = bounds.removeFromBottom (48);
-    bounds.removeFromBottom (10);
-    titleLabel.setBounds (bounds.removeFromTop (30));
-    bounds.removeFromTop (6);
-    subtitleLabel.setBounds (bounds.removeFromTop (22));
-    bounds.removeFromTop (12);
-
-    sourceSectionLabel.setBounds (bounds.removeFromTop (labelHeight));
-    bounds.removeFromTop (sectionGap);
-
-    inputPathEditor.setBounds (bounds.removeFromTop (pathHeight));
-    bounds.removeFromTop (6);
-    chooseSongButton.setBounds (bounds.removeFromTop (standardButtonHeight));
-    bounds.removeFromTop (rowGap);
-
-    outputPathEditor.setBounds (bounds.removeFromTop (pathHeight));
-    bounds.removeFromTop (6);
-    chooseFolderButton.setBounds (bounds.removeFromTop (standardButtonHeight));
-    bounds.removeFromTop (14);
-
-    presetSectionLabel.setBounds (bounds.removeFromTop (labelHeight));
-    bounds.removeFromTop (sectionGap);
-
-    auto presetRow = bounds.removeFromTop (standardButtonHeight);
-    const auto presetGap = 10;
-    const auto presetWidth = (presetRow.getWidth() - presetGap * 2) / 3;
-    ultraButton.setBounds (presetRow.removeFromLeft (presetWidth));
-    presetRow.removeFromLeft (presetGap);
-    balancedButton.setBounds (presetRow.removeFromLeft (presetWidth));
-    presetRow.removeFromLeft (presetGap);
-    fasterButton.setBounds (presetRow);
-    bounds.removeFromTop (14);
-
-    workflowSectionLabel.setBounds (bounds.removeFromTop (labelHeight));
-    bounds.removeFromTop (sectionGap);
-
-    auto workflowRow = bounds.removeFromTop (workflowButtonHeight);
-    const auto workflowGap = 12;
-    const auto workflowWidth = (workflowRow.getWidth() - workflowGap * 2) / 3;
-    stemsOnlyButton.setBounds (workflowRow.removeFromLeft (workflowWidth));
-    workflowRow.removeFromLeft (workflowGap);
-    melGuitarButton.setBounds (workflowRow.removeFromLeft (workflowWidth));
-    workflowRow.removeFromLeft (workflowGap);
-    fullSplitButton.setBounds (workflowRow);
-    bounds.removeFromTop (14);
-
-    outputSectionLabel.setBounds (bounds.removeFromTop (labelHeight));
-    bounds.removeFromTop (sectionGap);
-
-    auto outputRow = bounds.removeFromTop (34);
-    const auto outputGap = 12;
-    const auto outputWidth = (outputRow.getWidth() - outputGap) / 2;
-    outputFormatBox.setBounds (outputRow.removeFromLeft (outputWidth));
-    outputRow.removeFromLeft (outputGap);
-    mp3BitrateBox.setBounds (outputRow);
-
-    auto footerButtons = footer.removeFromRight (juce::jmin (420, footer.getWidth()));
-    const auto footerGap = 12;
-    const auto cancelWidth = juce::jmax (136, footerButtons.getWidth() / 3);
-    cancelButton.setBounds (footerButtons.removeFromLeft (cancelWidth));
-    footerButtons.removeFromLeft (footerGap);
-    startButton.setBounds (footerButtons);
+    auto area = getLocalBounds().reduced (24, 14);
+    titleLabel.setBounds (area.removeFromTop (30));
+    subtitleLabel.setBounds (area.removeFromTop (23));
+    auto footer = area.removeFromBottom (40);
+    startButton.setBounds (footer.removeFromRight (210));
+    footer.removeFromRight (10);
+    cancelButton.setBounds (footer.removeFromRight (116));
+    auto section = [&] (juce::Label& label)
+    {
+        area.removeFromTop (7);
+        label.setBounds (area.removeFromTop (21));
+    };
+    section (sourceSectionLabel);
+    auto path = [&] (juce::TextButton& button, juce::TextEditor& pathEditor)
+    {
+        auto row = area.removeFromTop (40).reduced (0, 2);
+        button.setBounds (row.removeFromRight (142));
+        row.removeFromRight (10);
+        pathEditor.setBounds (row);
+    };
+    path (chooseSongButton, inputPathEditor);
+    path (chooseFolderButton, outputPathEditor);
+    section (workflowSectionLabel);
+    auto buttons = [&] (std::initializer_list<juce::Component*> controls)
+    {
+        auto row = area.removeFromTop (37);
+        const int width = (row.getWidth() + 8) / (int) controls.size();
+        for (auto* c : controls)
+        {
+            c->setBounds (row.removeFromLeft (width - 8));
+            row.removeFromLeft (8);
+        }
+    };
+    buttons ({ &stemsOnlyButton, &fullSplitButton, &melGuitarButton, &cloudButton });
+    workflowHint.setBounds (area.removeFromTop (25));
+    consent.setBounds (area.removeFromTop (28));
+    section (presetSectionLabel);
+    buttons ({ &ultraButton, &balancedButton, &fasterButton });
+    section (outputSectionLabel);
+    buttons ({ &outputFormatBox, &mp3BitrateBox });
 }
 
 void SplitConfigurationDialog::refreshButtonStates()
@@ -317,10 +290,35 @@ void SplitConfigurationDialog::refreshButtonStates()
                        isMelWorkflow (configuration) ? Theme::accentSoft() : Theme::panelAlt(),
                        isMelWorkflow (configuration) ? juce::Colours::black : Theme::text());
     styleDialogButton (fullSplitButton,
-                       configuration.processMode == "full" && ! isMelWorkflow (configuration) ? Theme::accentSoft() : Theme::panelAlt(),
-                       configuration.processMode == "full" && ! isMelWorkflow (configuration) ? juce::Colours::black : Theme::text());
+                       configuration.processMode == "full" && configuration.guitarSplitter == "local" ? Theme::accentSoft() : Theme::panelAlt(),
+                       configuration.processMode == "full" && configuration.guitarSplitter == "local" ? juce::Colours::black : Theme::text());
 
-    startButton.setEnabled (configuration.inputFile.existsAsFile());
+    const bool cloud = configuration.guitarSplitter == "mvsep";
+    styleDialogButton (cloudButton, cloud ? Theme::accentSoft() : Theme::panelAlt(),
+                       cloud ? juce::Colours::black : Theme::text());
+    const auto models = BackendBridge::resolvePluginResourcesDirectory().getChildFile ("backend/models");
+    const bool available = isMelWorkflow (configuration)
+        ? models.getChildFile ("mel_band_roformer_guitar/becruily_guitar.ckpt").existsAsFile()
+          && models.getChildFile ("mel_band_roformer_guitar/config_guitar_becruily.yaml").existsAsFile()
+        : models.getChildFile ("demucs/torch-cache/hub/checkpoints/5c90dfd2-34c22ccb.th").existsAsFile();
+    const bool tokenPresent = ! cloud || juce::SystemStats::getEnvironmentVariable ("MVSEP_API_TOKEN", {}).trim().isNotEmpty()
+        || juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+            .getChildFile (".guitar_stem_split/mvsep_api_token.txt").getSize() > 0;
+    consent.setVisible (cloud);
+    if (! cloud)
+        consent.setToggleState (false, juce::dontSendNotification);
+    configuration.cloudConsent = cloud && consent.getToggleState();
+    const auto* hint = ! available ? "Local model missing. Check the app bundle."
+                     : ! tokenPresent ? "Missing MVSep token. Check Settings."
+                     : cloud ? "Local six stems plus cloud lead and rhythm guitar."
+                     : configuration.processMode == "stems-only" ? "Offline · Guitar, vocals, drums, bass, piano and other."
+                     : models.getChildFile ("bandsplit/bandsplit_lead_rhythm.ckpt").existsAsFile()
+                        ? "Offline · BandSplit lead and rhythm guitar."
+                        : "Offline · Lead and rhythm are estimates based on audio features.";
+    workflowHint.setText (Strings::tr (hint), juce::dontSendNotification);
+    workflowHint.setColour (juce::Label::textColourId, available && tokenPresent ? Theme::textMuted() : Theme::danger());
+    startButton.setEnabled (configuration.inputFile.existsAsFile() && available && tokenPresent
+                            && (! cloud || configuration.cloudConsent));
     mp3BitrateBox.setEnabled (configuration.outputFormat == "mp3");
 }
 
@@ -328,10 +326,10 @@ void SplitConfigurationDialog::refreshPathLabels()
 {
     const auto inputText = configuration.inputFile.existsAsFile()
                              ? configuration.inputFile.getFullPathName()
-                             : "No source file selected";
+                             : Strings::tr ("No source file selected");
     const auto outputText = configuration.outputDirectory.getFullPathName().isNotEmpty()
                               ? configuration.outputDirectory.getFullPathName()
-                              : "Default export folder will follow the source file";
+                              : Strings::tr ("Default export folder will follow the source file");
 
     inputPathEditor.setText (inputText, juce::dontSendNotification);
     outputPathEditor.setText (outputText, juce::dontSendNotification);
@@ -343,12 +341,12 @@ void SplitConfigurationDialog::refreshPathLabels()
 
 void SplitConfigurationDialog::updateStartButtonLabel()
 {
-    startButton.setButtonText (workflowActionLabel (configuration));
+    startButton.setButtonText (Strings::tr (configuration.guitarSplitter == "mvsep" ? "Upload and split" : "Start local split"));
 }
 
 void SplitConfigurationDialog::chooseInputFile()
 {
-    inputChooser = std::make_unique<juce::FileChooser> ("Choose a song to split", juce::File(), "*.wav;*.mp3;*.flac;*.m4a");
+    inputChooser = std::make_unique<juce::FileChooser> (Strings::tr ("Choose a song to split"), juce::File(), "*.wav;*.mp3;*.flac;*.m4a");
     inputChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                [this] (const juce::FileChooser& chooser)
                                {
@@ -366,7 +364,7 @@ void SplitConfigurationDialog::chooseInputFile()
 
 void SplitConfigurationDialog::chooseOutputDirectory()
 {
-    outputChooser = std::make_unique<juce::FileChooser> ("Choose an export folder", juce::File());
+    outputChooser = std::make_unique<juce::FileChooser> (Strings::tr ("Choose an export folder"), juce::File());
     outputChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                                 [this] (const juce::FileChooser& chooser)
                                 {

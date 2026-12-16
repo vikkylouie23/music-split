@@ -10,12 +10,10 @@ constexpr auto outputGainMinusInfinityDb = -60.0f;
 
 GuitarStemSplitAudioProcessor::GuitarStemSplitAudioProcessor()
     : AudioProcessor (
-       #if JucePlugin_Build_Standalone
-        BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-       #else
-        BusesProperties().withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-       #endif
+        juce::PluginHostType::getPluginLoadedAs() == wrapperType_Standalone
+            ? BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+            : BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                               .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
       ),
       state (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
@@ -25,21 +23,35 @@ GuitarStemSplitAudioProcessor::~GuitarStemSplitAudioProcessor() = default;
 
 void GuitarStemSplitAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    juce::ignoreUnused (sampleRate, samplesPerBlock);
+    hostRate = sampleRate;
+    hostBlockSize = samplesPerBlock;
+    if (hostPreview != nullptr)
+        hostPreview->prepareToPlay (hostBlockSize, hostRate);
 }
 
 void GuitarStemSplitAudioProcessor::releaseResources()
 {
+    if (hostPreview != nullptr && hostRate > 0)
+        hostPreview->releaseResources();
+    hostRate = 0;
+}
+
+void GuitarStemSplitAudioProcessor::setHostPreview (juce::AudioSource* source)
+{
+    const juce::ScopedLock lock (getCallbackLock());
+    if (hostPreview == source)
+        return;
+    if (hostPreview != nullptr && hostRate > 0)
+        hostPreview->releaseResources();
+    hostPreview = source;
+    if (hostPreview != nullptr && hostRate > 0)
+        hostPreview->prepareToPlay (hostBlockSize, hostRate);
 }
 
 bool GuitarStemSplitAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-   #if JucePlugin_Build_Standalone
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
-   #else
-    return layouts.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
-        && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
-   #endif
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo()
+        && (layouts.inputBuses.isEmpty() || layouts.getMainInputChannelSet() == juce::AudioChannelSet::stereo());
 }
 
 void GuitarStemSplitAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -55,6 +67,9 @@ void GuitarStemSplitAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     const auto bypass = state.getRawParameterValue (bypassId)->load() > 0.5f;
     if (bypass)
         return;
+
+    if (hostPreview != nullptr && hostRate > 0)
+        hostPreview->getNextAudioBlock ({ &buffer, 0, buffer.getNumSamples() });
 
     const auto gainDb = state.getRawParameterValue (outputGainId)->load();
     buffer.applyGain (juce::Decibels::decibelsToGain (gainDb, outputGainMinusInfinityDb));
@@ -245,7 +260,7 @@ bool GuitarStemSplitAudioProcessor::getExportMidSideDebug() const
     return exportMidSideDebug;
 }
 
-bool GuitarStemSplitAudioProcessor::launchCurrentJob()
+bool GuitarStemSplitAudioProcessor::launchCurrentJob (juce::String jobId)
 {
     if (! selectedInputFile.existsAsFile())
         return false;
@@ -263,6 +278,7 @@ bool GuitarStemSplitAudioProcessor::launchCurrentJob()
     selectedOutputDirectory = outputDirectory;
 
     BackendBridge::Request request;
+    request.jobId = jobId;
     request.inputFile = selectedInputFile;
     request.outputDirectory = outputDirectory;
     request.preset = selectedPreset;

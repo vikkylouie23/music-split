@@ -6,17 +6,19 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <cmath>
+#include <CoreFoundation/CoreFoundation.h>
 #include <iostream>
 
 #include "../plugin/Source/PluginProcessor.h"
 #include "../plugin/Source/RealtimeTimeStretchAudioSource.h"
-#include "../plugin/Source/SplitConfigurationDialog.h"
+
 #include "../plugin/Source/StemLaneView.h"
 #include "../plugin/Source/Theme.h"
 #include "../plugin/Source/TrackDatabase.h"
 #include "../plugin/Source/WaveformOverview.h"
 
 #define private public
+#include "../plugin/Source/SplitConfigurationDialog.h"
 #include "../plugin/Source/PluginEditor.h"
 #undef private
 
@@ -28,7 +30,7 @@ void warmPaintCaches (juce::Component& component, int rounds = 6)
 {
     for (int i = 0; i < rounds; ++i)
     {
-        juce::Thread::sleep (90);
+        CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.09, false);
         component.createComponentSnapshot (component.getLocalBounds());
     }
 }
@@ -60,8 +62,10 @@ juce::File writeSineWav (const juce::File& destination, double frequencyHz, floa
             auto* data = block.getWritePointer (channel);
             for (int i = 0; i < count; ++i)
             {
-                const auto t = (double) i / 44100.0;
-                const auto envelope = 0.55 + 0.45 * std::sin (2.0 * juce::MathConstants<double>::pi * 0.7 * t);
+                const auto t = seconds - (double) (samplesRemaining - i) / 44100.0;
+                const auto pulse = std::fmod (t * (1.6 + std::fmod (frequencyHz, 7.0) * 0.28), 1.0);
+                const auto envelope = (0.15 + 0.85 * std::exp (-pulse * 3.0))
+                                  * (0.76 + 0.24 * std::sin (3.2 * t + frequencyHz));
                 data[i] = amplitude * (float) envelope
                         * std::sin (2.0 * juce::MathConstants<double>::pi * frequencyHz * t);
             }
@@ -149,52 +153,164 @@ int main (int argc, char** argv)
 
     const juce::File outputDir { juce::String::fromUTF8 (argv[1]) };
     const auto scale = argc >= 3 ? std::atof (argv[2]) : 1.0;
+    if (argc >= 4)
+    {
+        const auto home = juce::SystemStats::getEnvironmentVariable ("CFFIXED_USER_HOME", {});
+        if (home.isEmpty() || ! juce::File (home).isAChildOf (outputDir)
+            || juce::SystemStats::getEnvironmentVariable ("HOME", {}) != home)
+        {
+            std::cerr << "Use scripts/verify_workstation.sh for isolated job tests." << std::endl;
+            return 10;
+        }
+    }
 
     juce::ScopedJuceInitialiser_GUI initialiser;
 
     auto scratch = outputDir.getChildFile ("snapshot-audio");
+    using Editor = GuitarStemSplitAudioProcessorEditor;
+    if (argc >= 4)
+    {
+        GuitarStemSplitAudioProcessor processor;
+        Editor editor (processor);
+        SplitConfiguration config;
+        config.inputFile = writeSineWav (scratch.getChildFile ("sample.wav"), 330.0, 0.5f, 6.0);
+        config.outputDirectory = outputDir.getChildFile ("exports");
+        config.preset = "faster";
+        config.outputFormat = "wav";
+        const bool cancel = juce::String (argv[3]) == "cancel";
+        config.processMode = cancel ? "stems-only" : argv[3];
+        if (config.processMode == "guitar-only")
+            config.modelPreset = "mel-band-roformer-guitar";
+        processor.setWriteManifest (argc < 5);
+        const auto expected = config.processMode == "full" ? 8 : config.processMode == "stems-only" ? 6 : 2;
+        editor.startSplitFromConfiguration (config);
+        const auto id = processor.getBackendBridge().getStatus().jobId;
+        auto start = juce::Time::getMillisecondCounter();
+        editor.startSplitFromConfiguration (config);
+        if (! editor.cancelButton.isVisible() || editor.cancelButton.getWidth() < 70
+            || editor.addSongButton.isEnabled() || processor.getBackendBridge().getStatus().jobId != id)
+            return 11;
+        writeSnapshot (editor, outputDir.getChildFile ("running.png"), scale);
+        if (cancel)
+            editor.cancelButton.onClick();
+        if (id.isEmpty())
+            return 2;
+        juce::String previous;
+        while (juce::Time::getMillisecondCounter() - start < 180000)
+        {
+            CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.10, false);
+            const auto status = processor.getBackendBridge().getStatus();
+            if (status.message != previous)
+                std::cout << (previous = status.message) << " " << status.error << std::endl;
+            if (status.finished && ! editor.pendingTrack)
+                break;
+        }
+        const auto status = processor.getBackendBridge().getStatus();
+        std::cout << "job=" << id << " lanes=" << editor.stemTrackStates.size()
+                  << " history=" << editor.trackDatabase.getTracks().size() << " manifest=" << status.manifestFile.getFullPathName() << std::endl;
+        warmPaintCaches (editor);
+        writeSnapshot (editor, outputDir.getChildFile ("integration.png"), scale);
+        if (cancel)
+            return status.phase == "cancelled" && status.finished && ! editor.pendingTrack
+                   && editor.addSongButton.isEnabled() && ! editor.cancelButton.isVisible() ? 0 : 12;
+        if (status.failed || ! status.finished || editor.pendingTrack || ! editor.activeTrackMetadata
+            || editor.activeTrackMetadata->id != id || (int) editor.stemTrackStates.size() != expected
+            || editor.loadedManifestFile != status.manifestFile || editor.trackDatabase.getTracks().empty())
+            return 3;
+        if (editor.trackDatabase.getTracks().front().id != id || ! editor.guitarButton.isEnabled()
+            || editor.backingButton.isEnabled() != (expected != 2))
+            return 13;
+        editor.guitarButton.onClick();
+        editor.speed50Button.onClick();
+        editor.setAllPreviewPositions (1.0);
+        editor.markAButton.onClick();
+        editor.setAllPreviewPositions (4.0);
+        editor.markBButton.onClick();
+        editor.guitarButton.onClick();
+        if (! editor.saveWorkspaceStateNow (true))
+            return 14;
+        {
+            GuitarStemSplitAudioProcessor fresh;
+            Editor restored (fresh);
+            if (! restored.activeTrackMetadata || restored.activeTrackMetadata->id != id
+                || restored.monitorMode != Editor::MonitorMode::guitar || restored.selectedPlaybackRate != 0.5
+                || restored.loopEndSeconds <= restored.loopStartSeconds)
+                return 15;
+            restored.resetButton.onClick();
+            if (! restored.saveWorkspaceStateNow (true))
+                return 16;
+        }
+        GuitarStemSplitAudioProcessor fresh;
+        Editor reset (fresh);
+        if (reset.selectedPlaybackRate != 1.0 || reset.loopEndSeconds > reset.loopStartSeconds
+            || reset.monitorMode != Editor::MonitorMode::original)
+            return 17;
+        std::cout << "practice state restored and reset" << std::endl;
+        return 0;
+    }
     const auto previewFileEarly = writeSineWav (scratch.getChildFile ("preview.wav"), 220.0, 0.5f, 30.0);
     juce::ignoreUnused (previewFileEarly);
     runIsolatedBeatGridCheck (previewFileEarly, outputDir, scale);
     const auto previewFile = writeSineWav (scratch.getChildFile ("preview.wav"), 220.0, 0.5f, 30.0);
     const auto stems = std::vector<std::pair<juce::String, double>> {
         { "vocals", 440.0 }, { "drums", 80.0 },  { "bass", 55.0 },
-        { "other", 330.0 }, { "lead_guitar", 660.0 }, { "rhythm_guitar", 196.0 },
+        { "guitar", 330.0 }, { "piano", 520.0 }, { "other", 175.0 }, { "lead_guitar", 660.0 }, { "rhythm_guitar", 196.0 },
     };
 
+    auto* details = new juce::DynamicObject();
     auto* dynamicObject = new juce::DynamicObject();
     for (const auto& [name, freq] : stems)
     {
         const auto stemFile = writeSineWav (scratch.getChildFile (name + ".wav"), freq, 0.5f, 30.0);
-        dynamicObject->setProperty (name, stemFile.getFullPathName());
+        (name.endsWith ("_guitar") ? details : dynamicObject)->setProperty (name, stemFile.getFullPathName());
     }
 
-    auto manifestObject = std::make_unique<juce::DynamicObject>();
+    juce::DynamicObject::Ptr manifestObject = new juce::DynamicObject();
+    manifestObject->setProperty ("guitar_detail", juce::var (details));
     manifestObject->setProperty ("stems", juce::var (dynamicObject));
     const auto manifestFile = scratch.getChildFile ("manifest.json");
     manifestFile.replaceWithText (juce::JSON::toString (juce::var (manifestObject.get()), true));
 
     GuitarStemSplitAudioProcessor processor;
-    processor.setSelectedInputFile (previewFile);
+
     GuitarStemSplitAudioProcessorEditor editor (processor);
     editor.setSize (1440, 900);
 
-    editor.loadStemLanesFromManifest (manifestFile);
-    editor.setAllPreviewPositions (42.0);
-    editor.refreshPreviewState();
+    writeSnapshot (editor, outputDir.getChildFile ("ui_empty.png"), scale);
 
     TrackMetadata demoTrack;
-    demoTrack.id = "snapshot-demo";
+    demoTrack.id = {}; // Never save synthetic practice settings into a real library.
     demoTrack.title = "Midnight Strat Shuffle";
     demoTrack.filePath = previewFile.getFullPathName();
     demoTrack.outputDirectory = scratch.getFullPathName();
+    demoTrack.separationDate = juce::Time::getCurrentTime();
     demoTrack.bpm = "96";
     demoTrack.key = "Em";
     demoTrack.status = "Ready";
     demoTrack.summary = "6 Stems + Lead/Rhythm / MP3";
     demoTrack.success = true;
-    editor.fullTrackItems.push_back (demoTrack);
-    editor.rebuildVisibleTrackList();
+    demoTrack.manifestPath = manifestFile.getFullPathName();
+    editor.fullTrackItems = { demoTrack };
+    editor.selectedTrackId = demoTrack.id;
+    editor.updateFilter ({});
+    editor.loadTrackPreview (demoTrack);
+    editor.guitarButton.onClick();
+    editor.setAllPreviewPositions (8.5);
+    editor.resized();
+    editor.refreshPreviewState();
+    if (editor.stemTrackStates.size() != 8 || ! editor.guitarButton.isEnabled() || ! editor.backingButton.isEnabled())
+        return 4;
+    SplitConfiguration config;
+    config.inputFile = previewFile;
+    SplitConfigurationDialog split (config);
+    split.fullSplitButton.onClick();
+    if (split.configuration.guitarSplitter != "local")
+        return 5;
+    writeSnapshot (split, outputDir.getChildFile ("ui_split.png"), scale);
+    split.cloudButton.onClick();
+    if (split.startButton.isEnabled() || ! split.consent.isVisible())
+        return 6;
+    writeSnapshot (split, outputDir.getChildFile ("ui_cloud.png"), scale);
 
     // Exercise the beat-grid overlay (96 BPM, 3+2+2 grouping, small offset).
     // The editor restores whatever track the local library selected at
@@ -245,7 +361,22 @@ int main (int argc, char** argv)
         std::cout << file.getFullPathName() << std::endl;
     }
 
-    editor.setActiveTab (GuitarStemSplitAudioProcessorEditor::EditorTab::settings);
+    editor.setSize (1120, 700);
+    editor.detailsButton.onClick();
+    warmPaintCaches (editor, 2);
+    writeSnapshot (editor, outputDir.getChildFile ("ui_min.png"), scale);
+    if (editor.outputGainSlider.getWidth() < 60 || editor.resetButton.getWidth() < 70
+        || ! editor.stemLanes[1]->isVisible() || ! editor.stemLanes[2]->isVisible())
+        return 7;
+    editor.setActiveTab (Editor::EditorTab::history);
+    writeSnapshot (editor, outputDir.getChildFile ("ui_history.png"), scale);
+    for (auto tab : { Editor::EditorTab::history, Editor::EditorTab::settings })
+    {
+        editor.setActiveTab (tab);
+        if (editor.importLinkButton.isVisible() || editor.metronomeToggle.isVisible()
+            || editor.transposeBox.isVisible() || editor.stemsViewport.isVisible())
+            return 8;
+    }
     warmPaintCaches (editor, 3);
     writeSnapshot (editor, outputDir.getChildFile ("ui_settings.png"), scale);
 

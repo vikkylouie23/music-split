@@ -13,6 +13,7 @@ struct SplitConfiguration
     juce::String processMode { "stems-only" };
     juce::String guitarSplitter { "local" };
     juce::String outputFormat { "mp3" };
+    bool cloudConsent = false;
     int mp3BitrateKbps = 192;
 };
 
@@ -55,6 +56,9 @@ private:
     juce::TextButton stemsOnlyButton { "6 Stems Only" };
     juce::TextButton melGuitarButton { "Mel Guitar + Lead/Rhythm" };
     juce::TextButton fullSplitButton { "6 Stems + Lead/Rhythm" };
+    juce::TextButton cloudButton;
+    juce::ToggleButton consent;
+    juce::Label workflowHint;
     juce::ComboBox outputFormatBox;
     juce::ComboBox mp3BitrateBox;
     juce::TextButton startButton { "Start" };

@@ -44,6 +44,11 @@ void styleTabButton (juce::TextButton& button, bool active)
     button.setColour (juce::TextButton::buttonOnColourId, active ? Theme::panelRaised() : Theme::panel());
 }
 
+bool isGuitarDetail (const juce::String& name)
+{
+    return name == "LEAD_GUITAR" || name == "RHYTHM_GUITAR";
+}
+
 bool shouldRestartPreviewFromBeginning (double currentPositionSeconds, double lengthSeconds)
 {
     return lengthSeconds > 0.0
@@ -124,8 +129,7 @@ void styleVerticalScrollBar (juce::ScrollBar& scrollBar, float thumbAlpha = 0.36
 
 juce::File getPreviewStretchResourcesDirectory()
 {
-    const auto appBundle = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
-    return appBundle.getChildFile ("Contents").getChildFile ("Resources");
+    return BackendBridge::resolvePluginResourcesDirectory();
 }
 
 PreviewStretchRuntime resolvePreviewStretchRuntime()
@@ -148,10 +152,6 @@ PreviewStretchRuntime resolvePreviewStretchRuntime()
     return runtime;
 }
 
-// Runs `python -m guitar_stem_split <moduleArgs...>` and captures stdout/stderr.
-// Free of editor state so background threads can call it safely.
-std::atomic<int> activeWorkspaceSaves { 0 };
-
 juce::String runPythonModuleCommand (const juce::StringArray& moduleArgs,
                                      juce::String& stdOut,
                                      juce::String& stdErr)
@@ -165,6 +165,7 @@ juce::String runPythonModuleCommand (const juce::StringArray& moduleArgs,
         pythonPathEntries.add (runtime.sitePackages.getFullPathName());
 
     cmd.add ("/usr/bin/env");
+    cmd.add ("PYTHONDONTWRITEBYTECODE=1");
     cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
     cmd.add (runtime.pythonExecutable.getFullPathName());
     cmd.add ("-m");
@@ -175,8 +176,8 @@ juce::String runPythonModuleCommand (const juce::StringArray& moduleArgs,
     if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
         return "Unable to start the python helper command.";
 
-    process.waitForProcessToFinish (5000);
     const auto output = process.readAllProcessOutput();
+    process.waitForProcessToFinish (-1);
     const auto exitCode = process.getExitCode();
 
     if (exitCode == 0)
@@ -187,99 +188,6 @@ juce::String runPythonModuleCommand (const juce::StringArray& moduleArgs,
     return {};
 }
 
-juce::File getPreviewCacheDirectory()
-{
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("Guitar Stem Split")
-        .getChildFile ("preview-cache");
-}
-
-juce::File buildPitchPreservedCacheFile (const juce::File& sourceFile, double rate, int semiTones)
-{
-    const auto signature = sourceFile.getFullPathName()
-                         + "|"
-                         + juce::String (sourceFile.getLastModificationTime().toMilliseconds())
-                         + "|"
-                         + juce::String (sourceFile.getSize())
-                         + "|"
-                         + juce::String (rate, 3)
-                         + "|"
-                         + juce::String (semiTones);
-    const auto hash = juce::String (std::hash<std::string>{} (signature.toStdString()));
-    return getPreviewCacheDirectory()
-        .getChildFile (hash.substring (0, 2))
-        .getChildFile (hash + ".wav");
-}
-
-bool renderPitchPreservedCache (const PreviewStretchRuntime& runtime,
-                                const juce::File& sourceFile,
-                                const juce::File& outputFile,
-                                double rate,
-                                int semiTones,
-                                juce::String& errorText)
-{
-    outputFile.getParentDirectory().createDirectory();
-
-    juce::StringArray cmd;
-    juce::StringArray pythonPathEntries;
-    pythonPathEntries.add (runtime.pythonRoot.getFullPathName());
-    if (runtime.sitePackages.isDirectory())
-        pythonPathEntries.add (runtime.sitePackages.getFullPathName());
-
-    cmd.add ("/usr/bin/env");
-    cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
-    cmd.add (runtime.pythonExecutable.getFullPathName());
-    cmd.add ("-m");
-    cmd.add ("guitar_stem_split.preview_stretch");
-    cmd.add ("--input");
-    cmd.add (sourceFile.getFullPathName());
-    cmd.add ("--output");
-    cmd.add (outputFile.getFullPathName());
-    cmd.add ("--rate");
-    cmd.add (juce::String (rate, 3));
-    if (semiTones != 0)
-    {
-        cmd.add ("--semitones");
-        cmd.add (juce::String (semiTones));
-    }
-
-    juce::ChildProcess process;
-    if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
-    {
-        errorText = "Unable to start pitch-preserved preview renderer.";
-        return false;
-    }
-
-    process.waitForProcessToFinish (-1);
-    const auto output = process.readAllProcessOutput();
-    if (process.getExitCode() != 0 || ! outputFile.existsAsFile())
-    {
-        errorText = output.isNotEmpty() ? output : "Pitch-preserved preview rendering failed.";
-        return false;
-    }
-
-    return true;
-}
-
-bool ensurePitchPreservedCache (const PreviewStretchRuntime& runtime,
-                                const juce::File& sourceFile,
-                                double rate,
-                                int semiTones,
-                                juce::File& outputFile,
-                                juce::String& errorText)
-{
-    if (rate >= 0.999 && rate <= 1.001 && semiTones == 0)
-    {
-        outputFile = sourceFile;
-        return true;
-    }
-
-    outputFile = buildPitchPreservedCacheFile (sourceFile, rate, semiTones);
-    if (outputFile.existsAsFile())
-        return true;
-
-    return renderPitchPreservedCache (runtime, sourceFile, outputFile, rate, semiTones, errorText);
-}
 
 juce::File defaultOutputDirectoryForInput (const juce::File& inputFile)
 {
@@ -317,83 +225,29 @@ bool trackPathsMatch (const juce::String& a, const juce::String& b)
     return normaliseTrackPathKey (a) == normaliseTrackPathKey (b);
 }
 
-juce::String extractManifestTrackField (const juce::var& manifest, const juce::Identifier& keyName)
-{
-    auto* manifestObject = manifest.getDynamicObject();
-    if (manifestObject == nullptr)
-        return {};
-
-    if (manifestObject->hasProperty (keyName))
-        return manifestObject->getProperty (keyName).toString();
-
-    auto trackMetadata = manifestObject->getProperty ("track_metadata");
-    auto* trackObject = trackMetadata.getDynamicObject();
-    if (trackObject != nullptr && trackObject->hasProperty (keyName))
-        return trackObject->getProperty (keyName).toString();
-
-    return {};
-}
-
 void paintTrackListRow (juce::Graphics& g,
                         juce::Rectangle<int> bounds,
                         const TrackMetadata& track,
                         bool rowIsSelected,
                         float rightReserveWidth)
 {
-    auto outerBounds = bounds.toFloat().reduced (6.0f, 6.0f);
-    const auto cornerSize = 20.0f;
-
-    g.setColour ((rowIsSelected ? Theme::accent() : juce::Colours::black).withAlpha (rowIsSelected ? 0.08f : 0.12f));
-    g.fillRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
-
-    g.setColour (rowIsSelected ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.12f)
-                               : Theme::panel());
-    g.fillRoundedRectangle (outerBounds, cornerSize);
-
+    auto row = bounds.reduced (1, 3);
     if (rowIsSelected)
     {
-        auto selectionWash = outerBounds.reduced (1.5f);
-        g.setColour (Theme::accent().withAlpha (0.16f));
-        g.fillRoundedRectangle (selectionWash, cornerSize - 2.0f);
+        g.setColour (Theme::accent().withAlpha (0.11f));
+        g.fillRoundedRectangle (row.toFloat(), 7.f);
+        g.setColour (Theme::accent());
+        g.fillRoundedRectangle ((float) row.getX(), (float) row.getCentreY() - 15.f, 3.f, 30.f, 1.5f);
     }
-
-    g.setColour (rowIsSelected ? Theme::focusRing().withAlpha (0.62f) : Theme::hairline().withAlpha (0.74f));
-    g.drawRoundedRectangle (outerBounds, cornerSize, 1.0f);
-
-    auto content = outerBounds.reduced (16.0f, 14.0f);
-    auto rightColumn = content.removeFromRight (juce::jmax (160.0f, rightReserveWidth + 98.0f));
-    content.removeFromRight (16.0f);
-
-    auto titleArea = content.removeFromTop (24.0f);
+    row = row.reduced (12, 6).withTrimmedRight ((int) rightReserveWidth - 16);
     g.setColour (Theme::text());
-    g.setFont (Theme::titleFont (16.5f));
-    g.drawFittedText (track.title, titleArea.toNearestInt(), juce::Justification::centredLeft, 1);
-
-    auto summaryArea = content.removeFromTop (21.0f);
-    g.setColour (Theme::textMuted().withAlpha (0.92f));
-    g.setFont (Theme::bodyFont (12.7f));
-    g.drawFittedText (track.summary, summaryArea.toNearestInt(), juce::Justification::centredLeft, 1);
-
-    const auto statusText = track.status == "Ready" ? juce::String() : track.status;
-    auto statusArea = rightColumn.removeFromTop (24.0f);
-    if (statusText.isNotEmpty())
-    {
-        g.setColour (track.status == "Processing" || track.status == "Finishing"
-                       ? Theme::accentSoft()
-                       : track.success ? Theme::text().withAlpha (0.92f) : Theme::danger());
-        g.setFont (Theme::titleFont (15.0f));
-        g.drawFittedText (statusText, statusArea.toNearestInt(), juce::Justification::centredRight, 1);
-    }
-
-    rightColumn.removeFromTop (10.0f);
-    auto metaArea = rightColumn.removeFromTop (18.0f);
-    g.setColour (Theme::textMuted().withAlpha (0.86f));
-    g.setFont (Theme::bodyFont (11.2f));
-    g.drawFittedText ("BPM " + (track.bpm.isNotEmpty() ? track.bpm : "--")
-                        + "   KEY " + (track.key.isNotEmpty() ? track.key : "--"),
-                      metaArea.toNearestInt(), juce::Justification::centredRight, 1);
-
-    juce::ignoreUnused (track);
+    g.setFont (Theme::titleFont (15.5f));
+    g.drawText (track.title, row.removeFromTop (24), juce::Justification::centredLeft, true);
+    g.setFont (Theme::mediumFont (13.f));
+    g.setColour (track.success ? Theme::textMuted() : track.status == "Processing" ? Theme::accent() : Theme::danger());
+    const auto info = track.success ? track.bpm + " BPM    " + track.key + "     " + track.separationDate.formatted ("%m/%d %H%M")
+                                    : Strings::tr (track.status);
+    g.drawText (info, row, juce::Justification::centredLeft, true);
 }
 
 class TrackListRowComponent final : public juce::Component
@@ -405,19 +259,19 @@ public:
         moreButton.getProperties().set ("textOnlyButton", true);
         moreButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         moreButton.setColour (juce::TextButton::buttonOnColourId, juce::Colours::transparentBlack);
-        moreButton.setTooltip ("Track actions");
+        moreButton.setTooltip (Strings::tr ("Track actions"));
         addAndMakeVisible (moreButton);
         moreButton.onClick = [this]
         {
             juce::PopupMenu menu;
             const auto canDelete = track.status != "Processing" && track.status != "Finishing";
-            menu.addItem (1, "Delete", canDelete);
+            menu.addItem (1, Strings::tr ("Remove from library"), canDelete);
 
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&moreButton),
-                                [this] (int result)
+                                [safe = juce::Component::SafePointer (this), id = track.id] (int result)
                                 {
-                                    if (result == 1 && onDeleteTrack != nullptr)
-                                        onDeleteTrack (track.id);
+                                    if (result == 1 && safe && safe->onDeleteTrack != nullptr)
+                                        safe->onDeleteTrack (id);
                                 });
         };
     }
@@ -692,7 +546,7 @@ SearchHeader::SearchHeader()
     searchEditor.setIndents (0, 0);
     searchEditor.setJustification (juce::Justification::centredLeft);
     searchEditor.setFont (Theme::bodyFont (14.0f));
-    searchEditor.setTextToShowWhenEmpty ("Search tracks", Theme::textMuted().withAlpha (0.70f));
+    searchEditor.setTextToShowWhenEmpty (Strings::tr ("Search tracks"), Theme::textMuted().withAlpha (0.70f));
     searchEditor.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
     searchEditor.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
     searchEditor.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
@@ -772,7 +626,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     setWantsKeyboardFocus (true);
     previewFormatManager.registerBasicFormats();
     previewReadThread.startThread (juce::Thread::Priority::normal);
-    setSize (1440, 900);
+    setResizable (true, false);
+    setResizeLimits (1120, 700, 1920, 1200);
 
     titleLabel.setText ("Guitar Stem Split", juce::dontSendNotification);
     titleLabel.setFont (Theme::headlineFont (34.0f));
@@ -784,9 +639,9 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleLabel (subtitleLabel, 16.0f, Theme::textMuted());
     addAndMakeVisible (subtitleLabel);
 
-    styleLabel (leftPanelTitleLabel, 12.0f, Theme::accent());
-    styleLabel (centerPanelTitleLabel, 12.0f, Theme::accent());
-    styleLabel (rightPanelTitleLabel, 12.0f, Theme::accent());
+    styleLabel (leftPanelTitleLabel, 16.f, Theme::text());
+    styleLabel (centerPanelTitleLabel, 16.f, Theme::text());
+    styleLabel (rightPanelTitleLabel, 16.f, Theme::text());
     styleLabel (inputPathLabel, 15.0f, Theme::text());
     styleLabel (outputPathLabel, 15.0f, Theme::text());
     styleLabel (waveformMetaLabel, 11.0f, Theme::accentSoft());
@@ -899,7 +754,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     addAndMakeVisible (searchHeader);
 
     trackListBox.setModel (this);
-    trackListBox.setRowHeight (82);
+    trackListBox.setRowHeight (66);
     trackListBox.setMultipleSelectionEnabled (false);
     trackListBox.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     trackListBox.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
@@ -918,7 +773,7 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     styleVerticalScrollBar (stemsViewport.getVerticalScrollBar(), 0.30f);
     addAndMakeVisible (stemsViewport);
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 8; ++i)
     {
         auto* lane = stemLanes.add (new StemLaneView());
         lane->setVisible (false);
@@ -932,13 +787,11 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         {
             if (laneIndex < (int) stemTrackStates.size())
                 applyGroupedStemSoloState (laneIndex, soloed);
-            workspaceDirty = true;
         };
         lane->onMuteChanged = [this, laneIndex] (bool muted)
         {
             if (laneIndex < (int) stemTrackStates.size())
                 applyGroupedStemMuteState (laneIndex, muted);
-            workspaceDirty = true;
         };
         lane->onVolumeChanged = [this, laneIndex] (double newVolume)
         {
@@ -947,7 +800,16 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
             auto& state = stemTrackStates[(size_t) laneIndex];
             state.volume = newVolume;
             if (state.transport != nullptr)
+            {
+                const juce::ScopedLock sl (practicePlayback.getLock());
                 state.transport->setGain ((float) newVolume);
+            }
+            if (activateStemMix (laneIndex))
+            {
+                updateStemMixControls();
+                rebuildStemMonitorInputs();
+                refreshPreviewState();
+            }
             workspaceDirty = true;
         };
         lane->onDragRequested = [this, laneIndex]
@@ -1020,7 +882,8 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     previewReturnButton.setTooltip ("Return to start");
 
     runButton.getProperties().set ("primaryAction", true);
-    cancelButton.setVisible (false);
+    addChildComponent (cancelButton);
+    styleButton (cancelButton, Theme::panelRaised(), Theme::danger());
 
     for (auto* combo : { &outputFormatBox, &mp3BitrateBox, &processModeBox, &historyBox, &transposeBox })
         addAndMakeVisible (*combo);
@@ -1180,12 +1043,13 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     metronomeToggle.onClick = [this]
     {
         metronomeEnabled = metronomeToggle.getToggleState();
+        workspaceDirty = true;
         if (! metronomeEnabled)
             metronomeSource.stop();
         syncMetronomeToPlaybackState();
         refreshMetronomeControls();
     };
-    countInToggle.onClick = [this] { countInEnabled = countInToggle.getToggleState(); };
+    countInToggle.onClick = [this] { countInEnabled = countInToggle.getToggleState(); workspaceDirty = true; };
 
     clickVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     clickVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -1208,64 +1072,31 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     chooseOutputButton.onClick = [this] { launchOutputChooser(); };
     previewPlayButton.onClick = [this]
     {
+        if (practicePlayback.isRunning())
+        {
+            previewStopButton.onClick();
+            return;
+        }
         ensureStandaloneAudioDeviceReady();
         if (previewReaderSource != nullptr || shouldMonitorStems())
-        {
-            if (previewPlaybackActive)
-            {
-                const auto currentPosition = getSynchronizedTimelinePositionSeconds();
-                previewTransport.stop();
-                stopStemMonitoring();
-                detachPreviewAudioCallbackIfNeeded();
-                setAllPreviewPositions (currentPosition);
-                masterTimelineSeconds = currentPosition;
-                masterTimelineAnchorSeconds = currentPosition;
-                masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-                previewPlaybackActive = false;
-                metronomeSource.stop();
-            }
-            else
-            {
-                if (countInPending)
-                    finishCountInAndPlay();
-                else if (countInEnabled && metronomeEnabled && activeMetronomeBpm > 0.0)
-                    beginCountIn();
-                else
-                    startPreviewPlayback();
-            }
-        }
-        refreshTransportButtons();
-        refreshPreviewState();
+            startPreviewPlayback();
     };
     previewStopButton.onClick = [this]
     {
-        const auto currentPosition = getSynchronizedTimelinePositionSeconds();
-        previewTransport.stop();
-        stopStemMonitoring();
-        detachPreviewAudioCallbackIfNeeded();
-        setAllPreviewPositions (currentPosition);
-        previewPlaybackActive = false;
-        countInPending = false;
+        practicePlayback.stop();
         metronomeSource.stop();
-        masterTimelineSeconds = currentPosition;
-        masterTimelineAnchorSeconds = currentPosition;
-        masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-        refreshTransportButtons();
         refreshPreviewState();
         saveWorkspaceStateNow();
     };
     previewLoopButton.onClick = [this]
     {
-        loopEnabled = ! loopEnabled;
-        refreshTransportButtons();
+        loopEnabled = ! loopEnabled && loopEndSeconds > loopStartSeconds;
+        workspaceDirty = true;
         refreshPreviewState();
     };
     previewReturnButton.onClick = [this]
     {
         setAllPreviewPositions (0.0);
-        masterTimelineSeconds = 0.0;
-        masterTimelineAnchorSeconds = 0.0;
-        masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
         refreshPreviewState();
     };
     speed35Button.onClick = [this] { requestPitchPreservedPreviewRate (0.35); };
@@ -1273,12 +1104,14 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     speed75Button.onClick = [this] { requestPitchPreservedPreviewRate (0.75); };
     speed85Button.onClick = [this] { requestPitchPreservedPreviewRate (0.85); };
     speed100Button.onClick = [this] { requestPitchPreservedPreviewRate (1.0); };
-    runButton.onClick = [this]
+    runButton.onClick = [this] { showSplitConfigurationDialog(); };
+    cancelButton.setButtonText (Strings::tr ("Cancel"));
+    cancelButton.onClick = [this]
     {
-        if (! audioProcessor.launchCurrentJob())
-        statusLabel.setText (Strings::tr ("Choose a source file first. The export folder will be created automatically."), juce::dontSendNotification);
+        cancelButton.setEnabled (false);
+        cancelButton.setButtonText (Strings::tr ("Cancelling…"));
+        audioProcessor.cancelCurrentJob();
     };
-    cancelButton.onClick = [this] { audioProcessor.cancelCurrentJob(); };
     openOutputButton.onClick = [this]
     {
         auto dir = audioProcessor.getSelectedOutputDirectory();
@@ -1358,23 +1191,18 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
         setWorkflowButtonState();
         runButton.setButtonText (runActionLabel ("full", "mvsep", audioProcessor.getSelectedModelPreset()));
         statusLabel.setText (Strings::tr ("Workflow selected: 6 stems plus MVSep lead/rhythm split. This will use MVSep credits."), juce::dontSendNotification);
-        refreshMvsepAccountInfo();
     };
 
     originalWaveformView.onSeekRequested = [this] (double targetSeconds)
     {
         setAllPreviewPositions (targetSeconds);
-        masterTimelineSeconds = targetSeconds;
-        masterTimelineAnchorSeconds = targetSeconds;
-        masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
         refreshPreviewState();
     };
     originalWaveformView.onLoopRegionChanged = [this] (double startSeconds, double endSeconds)
     {
         loopStartSeconds = startSeconds;
         loopEndSeconds = endSeconds;
-        if (loopEndSeconds <= loopStartSeconds)
-            loopEnabled = false;
+        loopEnabled = loopEndSeconds - loopStartSeconds >= 0.01;
         workspaceDirty = true;
         refreshTransportButtons();
         refreshPreviewState();
@@ -1415,8 +1243,27 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
             audioProcessor.getSelectedModelPreset()
         )
     );
+    for (auto* b : { &openHistoryManifestButton, &openHistoryLogButton, &openHistoryOutputButton })
+        b->setEnabled (false);
+    // A host can close and reopen the editor without destroying the processor.
+    // Reconnect the pending row to that processor's job, never to a path match.
+    if (cachedStatus.running)
+    {
+        TrackMetadata item;
+        item.id = cachedStatus.jobId;
+        item.filePath = cachedStatus.inputFile.getFullPathName();
+        item.title = cachedStatus.inputFile.getFileNameWithoutExtension();
+        item.outputDirectory = cachedStatus.outputDirectory.getFullPathName();
+        item.status = "Processing";
+        pendingTrack = item;
+        selectedTrackId = item.id;
+    }
+    else
+    {
+        preferredTrackFilePath = audioProcessor.getSelectedInputFile().getFullPathName();
+        preferredTrackOutputDirectory = audioProcessor.getSelectedOutputDirectory().getFullPathName();
+    }
     refreshHistory (true);
-    refreshMvsepAccountInfo();
     refreshSettingsSummary();
     refreshTabState();
     refreshTrackLibrary (true);
@@ -1426,36 +1273,97 @@ GuitarStemSplitAudioProcessorEditor::GuitarStemSplitAudioProcessorEditor (Guitar
     refreshMetronomeControls();
     refreshUi();
     localiseStaticUi();
+    for (auto* button : { &originalButton, &guitarButton, &backingButton, &mixButton,
+                          &detailsButton, &markAButton, &markBButton, &resetButton, &exportButton })
+    {
+        addAndMakeVisible (button);
+        styleButton (*button, Theme::panelRaised(), Theme::text());
+        button->setColour (juce::TextButton::buttonOnColourId, Theme::accentSoft());
+        button->setColour (juce::TextButton::textColourOnId, Theme::background());
+    }
+    originalButton.setButtonText (Strings::tr ("Original"));
+    guitarButton.setButtonText (Strings::tr ("Guitar only"));
+    backingButton.setButtonText (Strings::tr ("Backing track"));
+    mixButton.setButtonText (Strings::tr ("Mix"));
+    resetButton.setButtonText (Strings::tr ("Reset practice"));
+    bpmTapButton.setButtonText (Strings::tr ("Tap"));
+    markAButton.setButtonText ("A [");
+    markBButton.setButtonText ("B ]");
+    exportButton.setButtonText (Strings::tr ("Export…"));
+    originalButton.onClick = [this] { selectMonitorMode (MonitorMode::original); };
+    guitarButton.onClick = [this] { selectMonitorMode (MonitorMode::guitar); };
+    backingButton.onClick = [this] { selectMonitorMode (MonitorMode::backing); };
+    mixButton.onClick = [this] { selectMonitorMode (MonitorMode::custom); };
+    detailsButton.onClick = [this]
+    {
+        detailsExpanded = ! detailsExpanded;
+        stemsViewport.setViewPosition (0, 0);
+        refreshStemLanes();
+    };
+    markAButton.onClick = [this] { markLoopPoint (true); };
+    markBButton.onClick = [this] { markLoopPoint (false); };
+    resetButton.onClick = [this] { resetPracticeSettings(); };
+    exportButton.onClick = [this] { exportPracticeFiles(); };
+    addChildComponent (downloadsBox);
+    downloadsBox.onChange = [this]
+    {
+        const int index = downloadsBox.getSelectedItemIndex();
+        if (! juce::isPositiveAndBelow (index, downloadedPaths.size()))
+            return;
+        importAudioFile (juce::File (downloadedPaths[index]));
+        showSplitConfigurationDialog();
+        downloadsBox.setSelectedId (0, juce::dontSendNotification);
+    };
+    refreshDownloads();
+    updateStatusText (cachedStatus);
+    addChildComponent (clickVolumeLabel);
+    clickVolumeLabel.setText (Strings::tr ("Level"), juce::dontSendNotification);
+    for (auto* label : { &playbackSpeedLabel, &transposeLabel, &masterVolumeLabel, &beatOffsetLabel,
+                         &beatGroupLabel, &clickVolumeLabel, &bpmLabel })
+        styleLabel (*label, 14.f, Theme::textMuted(), juce::Justification::centred);
+    styleLabel (statusLabel, 14.5f, Theme::textMuted());
+    styleLabel (waveformMetaLabel, 20.f, Theme::text());
+    styleLabel (transportTimeLabel, 15.5f, Theme::text());
+    styleLabel (waveformHintLabel, 13.5f, Theme::textMuted(), juce::Justification::centredRight);
+    styleLabel (stemsHintLabel, 16.f, Theme::textMuted(), juce::Justification::centred);
+    beatOffsetLabel.setText (Strings::tr ("Offset ms"), juce::dontSendNotification);
+    beatGroupLabel.setText (Strings::tr ("Group"), juce::dontSendNotification);
+    masterVolumeLabel.setText (Strings::tr ("Master"), juce::dontSendNotification);
+    playbackSpeedLabel.setText (Strings::tr ("Speed"), juce::dontSendNotification);
+    separationTabButton.setButtonText (Strings::tr ("Practice"));
+    styleButton (addSongButton, Theme::accent(), Theme::background());
+    styleButton (chooseInputButton, Theme::accent(), Theme::background());
+    styleButton (importLinkButton, Theme::panelRaised(), Theme::text());
+    titleLabel.setFont (Theme::headlineFont (20.f));
+    styleLabel (historyDetailLabel, 16.f, Theme::text(), juce::Justification::topLeft);
+    refreshTabState();
+    setSize (1440, 900);
+    resized();
     lastPreviewBypassed = isStandalonePreviewBypassed();
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     realtimeStretchSource.setRate (selectedPlaybackRate);
-    clickMixer.addInputSource (&realtimeStretchSource, false);
-    clickMixer.addInputSource (&metronomeSource, false);
-    metronomeSource.setPositionProvider ([this] { return getSynchronizedTimelinePositionSeconds(); });
-    previewPlayer.setSource (&clickMixer);
+    practicePlayback.onSeek = [this] (double seconds) { seekPreviewSources (seconds); };
+    previewPlayer.setSource (&practicePlayback);
     outputGainSlider.onValueChange();
     configureStandaloneWindow();
+    refreshPreviewState();
     startTimerHz (60);
 }
 
 GuitarStemSplitAudioProcessorEditor::~GuitarStemSplitAudioProcessorEditor()
 {
-    saveWorkspaceStateNow (true);
-    audioProcessor.getBackendBridge().removeListener (this);
-    previewPlayer.setSource (nullptr);
-    clearStandalonePreviewFile();
-    stopStemMonitoring();
+    stopTimer();
+    practicePlayback.stop();
     detachPreviewAudioCallbackIfNeeded();
-    // Sources must be detached before the disk reader thread stops.
+    previewPlayer.setSource (nullptr);
+    audioProcessor.getBackendBridge().removeListener (this);
+    saveWorkspaceStateNow (true);
+    // The mixer holds non-owning pointers. Remove them before the transports,
+    // readers or their shared disk thread are destroyed.
+    stemsMixer.removeAllInputs();
+    stemTrackStates.clear();
     previewTransport.setSource (nullptr);
     previewReaderSource.reset();
-    for (auto& state : stemTrackStates)
-    {
-        if (state.transport != nullptr)
-            state.transport->setSource (nullptr);
-        state.readerSource.reset();
-    }
-    stemTrackStates.clear();
     previewReadThread.stopThread (2000);
     setLookAndFeel (nullptr);
 }
@@ -1468,6 +1376,11 @@ void GuitarStemSplitAudioProcessorEditor::parentHierarchyChanged()
 
 bool GuitarStemSplitAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 {
+    if (activeTab == EditorTab::separation && (key.getTextCharacter() == '[' || key.getTextCharacter() == ']'))
+    {
+        markLoopPoint (key.getTextCharacter() == '[');
+        return true;
+    }
     if (key == juce::KeyPress::spaceKey)
     {
         previewPlayButton.triggerClick();
@@ -1523,7 +1436,9 @@ void GuitarStemSplitAudioProcessorEditor::selectedRowsChanged (int lastRowSelect
         return;
 
     selectedTrackId = displayTrackItems[(size_t) lastRowSelected].id;
-    loadTrackPreview (displayTrackItems[(size_t) lastRowSelected]);
+    if (! activeTrackMetadata || activeTrackMetadata->id != selectedTrackId)
+        loadTrackPreview (displayTrackItems[(size_t) lastRowSelected]);
+    resized();
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::buildTrackKeyLabel (const TrackMetadata& track)
@@ -1539,293 +1454,253 @@ juce::String GuitarStemSplitAudioProcessorEditor::buildTrackBpmLabel (const Trac
 void GuitarStemSplitAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::background());
-
-    const auto sourceFill = activeTab == EditorTab::separation ? Theme::panelAlt() : Theme::panel();
-    const auto statusFill = activeTab == EditorTab::separation ? Theme::panelRaised().interpolatedWith (Theme::panel(), 0.72f)
-                                                               : Theme::panel();
-    const auto actionFill = activeTab == EditorTab::separation ? Theme::panel().interpolatedWith (Theme::panelAlt(), 0.25f)
-                                                               : Theme::panel();
-
-    Theme::drawPanel (g, sourcePanelBounds.toFloat(), sourceFill, 24.0f);
-    Theme::drawPanel (g, statusPanelBounds.toFloat(), statusFill, 24.0f);
-    Theme::drawPanel (g, actionPanelBounds.toFloat(), actionFill, 24.0f);
-
-    Theme::drawOutline (g, sourcePanelBounds.toFloat(), Theme::hairline().withAlpha (0.52f), 24.0f);
-    Theme::drawOutline (g, statusPanelBounds.toFloat(), Theme::focusRing().withAlpha (0.24f), 24.0f);
-    Theme::drawOutline (g, actionPanelBounds.toFloat(), Theme::hairline().withAlpha (0.58f), 24.0f);
-
+    auto panel = [&g] (juce::Rectangle<int> r, juce::Colour fill)
+    {
+        g.setColour (fill);
+        g.fillRoundedRectangle (r.toFloat(), 10.f);
+    };
+    panel (sourcePanelBounds, Theme::panel());
     if (activeTab == EditorTab::separation)
     {
-        Theme::drawPanel (g, progressCardBounds.toFloat(), Theme::panelAlt(), 20.0f);
-        Theme::drawOutline (g, progressCardBounds.toFloat(), Theme::hairline().withAlpha (0.56f), 20.0f);
-        Theme::drawPanel (g, transportCardBounds.toFloat(), Theme::panelAlt(), 20.0f);
-        Theme::drawOutline (g, transportCardBounds.toFloat(), Theme::hairline().withAlpha (0.52f), 20.0f);
-
-        auto waveformCard = waveformBounds.toFloat().reduced (6.0f, 6.0f);
-        const auto cornerSize = 20.0f;
-        juce::Path waveformShadow;
-        waveformShadow.addRoundedRectangle (waveformCard.translated (0.0f, 3.0f), cornerSize);
-        juce::DropShadow (juce::Colours::black.withAlpha (0.12f), 12, { 0, 4 }).drawForPath (g, waveformShadow);
-        g.setColour (Theme::panelRaised().interpolatedWith (Theme::panel(), 0.35f));
-        g.fillRoundedRectangle (waveformCard, cornerSize);
-        g.setColour (Theme::focusRing().withAlpha (0.34f));
-        g.drawRoundedRectangle (waveformCard, cornerSize, 1.0f);
+        panel (waveformBounds, Theme::panelAlt());
+        if (chooseInputButton.isVisible())
+        {
+            // Six strings sit behind a pick-shaped mark in the drop target.
+            const float x = (float) waveformBounds.getCentreX();
+            const float y = (float) waveformBounds.getCentreY() - 82.f;
+            if (dragActive)
+            {
+                g.setColour (Theme::accent().withAlpha (0.08f));
+                g.fillRoundedRectangle (waveformBounds.toFloat(), 10.f);
+                g.setColour (Theme::accent());
+                g.drawRoundedRectangle (waveformBounds.toFloat().reduced (1.f), 10.f, 1.5f);
+            }
+            auto width = (float) waveformBounds.getWidth() * 0.42f;
+            for (int index = 0; index < 6; ++index)
+            {
+                juce::Path curve;
+                const auto offset = (float) index - 2.5f;
+                for (int step = -200; step <= 200; ++step)
+                {
+                    const auto t = (float) step / 200.f;
+                    const float envelope = std::exp (-10.f * t * t);
+                    const float shape = std::sin (t * 13.f + offset * 0.35f) * 50.f * envelope;
+                    const auto py = y + shape + offset * (7.f + envelope * 5.f);
+                    if (step == -200)
+                        curve.startNewSubPath (x - width, py);
+                    else
+                        curve.lineTo (x + t * width, py);
+                }
+                juce::ColourGradient gradient (Theme::accent().withAlpha (0.f), x - width, y,
+                                               Theme::accent().withAlpha (0.f), x + width, y, false);
+                gradient.addColour (0.50, Theme::accent().withAlpha (0.50f));
+                g.setGradientFill (gradient);
+                g.strokePath (curve, juce::PathStrokeType (1.2f));
+            }
+            juce::Path pick;
+            pick.startNewSubPath (x, y - 44.f);
+            pick.cubicTo (x + 62.f, y - 44.f, x + 53.f, y - 2.f, x + 10.f, y + 44.f);
+            pick.quadraticTo (x, y + 55.f, x - 10.f, y + 44.f);
+            pick.cubicTo (x - 53.f, y - 2.f, x - 62.f, y - 44.f, x, y - 44.f);
+            g.setColour (Theme::accent());
+            g.fillPath (pick);
+            g.setColour (Theme::background());
+            constexpr float heights[] { 12.f, 24.f, 41.f, 22.f, 30.f, 14.f };
+            for (int i = 0; i < 6; ++i)
+                g.fillRoundedRectangle (x - 20.f + 7.f * (float) i, y - 5.f - heights[i] / 2.f, 4.5f, heights[i], 2.f);
+        }
+        panel (transportCardBounds, Theme::panel());
+        g.setColour (Theme::hairline().withAlpha (0.38f));
+        g.fillRect (transportCardBounds.reduced (18, 0).withSizeKeepingCentre (transportCardBounds.getWidth() - 36, 1));
     }
-
+    g.setColour (Theme::accent());
+    constexpr int bars[] { 9, 21, 31, 16, 24, 11 };
+    for (int i = 0; i < 6; ++i)
+        g.fillRoundedRectangle ((float) (22 + i * 5), (float) headerBounds.getCentreY() - bars[i] * 0.5f,
+                                3.f, (float) bars[i], 1.5f);
 }
 
 void GuitarStemSplitAudioProcessorEditor::resized()
 {
-    auto bounds = getLocalBounds().reduced (16, 10);
-    headerBounds = {};
-
-    tabBarBounds = bounds.removeFromTop (32);
-    bounds.removeFromTop (8);
-
-    auto tabNav = tabBarBounds;
-   #if JUCE_MAC && JucePlugin_Build_Standalone
-    tabNav.removeFromLeft (22);
-   #endif
-    separationTabButton.setBounds (tabNav.removeFromLeft (136));
-    tabNav.removeFromLeft (10);
-    historyTabButton.setBounds (tabNav.removeFromLeft (120));
-    tabNav.removeFromLeft (10);
-    settingsTabButton.setBounds (tabNav.removeFromLeft (126));
-    titleLabel.setBounds (0, 0, 0, 0);
-    subtitleLabel.setBounds (0, 0, 0, 0);
-    monitorLabel.setBounds (0, 0, 0, 0);
-
-    const auto availableHeight = bounds.getHeight();
-    const auto topRowHeight = juce::jlimit (450, 560, juce::roundToInt ((float) availableHeight * 0.58f));
-    auto topRow = bounds.removeFromTop (topRowHeight);
-    const auto sourceWidth = juce::jlimit (330, 400, juce::roundToInt ((float) topRow.getWidth() * 0.29f));
-    sourcePanelBounds = topRow.removeFromLeft (sourceWidth);
-    topRow.removeFromLeft (18);
-    statusPanelBounds = topRow;
-    bounds.removeFromTop (16);
-    actionPanelBounds = bounds;
-    runButton.setBounds (0, 0, 0, 0);
-
-    auto source = sourcePanelBounds.reduced (18);
-    leftPanelTitleLabel.setBounds (source.removeFromTop (18));
-    source.removeFromTop (8);
-    auto addRow = source.removeFromTop (38);
-    const auto importWidth = juce::jlimit (96, 130, juce::roundToInt ((float) addRow.getWidth() * 0.30f));
-    addSongButton.setBounds (addRow.removeFromLeft (addRow.getWidth() - importWidth - 8));
-    addRow.removeFromLeft (8);
-    importLinkButton.setBounds (addRow);
-    source.removeFromTop (10);
-    searchHeader.setBounds (source.removeFromTop (34));
-    source.removeFromTop (10);
-    trackListBox.setBounds (source);
-    emptyTrackStateLabel.setBounds (trackListBox.getBounds().reduced (18));
-
-    inputPathLabel.setBounds (0, 0, 0, 0);
-    outputPathLabel.setBounds (0, 0, 0, 0);
-    chooseInputButton.setBounds (0, 0, 0, 0);
-    chooseOutputButton.setBounds (0, 0, 0, 0);
-    ultraButton.setBounds (0, 0, 0, 0);
-    balancedButton.setBounds (0, 0, 0, 0);
-    fasterButton.setBounds (0, 0, 0, 0);
-    localButton.setBounds (0, 0, 0, 0);
-    mvsepButton.setBounds (0, 0, 0, 0);
-
-    auto status = statusPanelBounds.reduced (18);
-    centerPanelTitleLabel.setBounds (status.removeFromTop (18));
-    status.removeFromTop (8);
-    waveformMetaLabel.setBounds (status.removeFromTop (18));
-    status.removeFromTop (4);
-    waveformHintLabel.setBounds (status.removeFromTop (16));
-    status.removeFromTop (10);
-    const auto waveformHeight = juce::jlimit (160, 220, juce::roundToInt ((float) status.getHeight() * 0.46f));
-    waveformBounds = status.removeFromTop (waveformHeight);
-    originalWaveformView.setBounds (waveformBounds.reduced (8, 8));
-    status.removeFromTop (8);
-    stemsTitleLabel.setBounds (status.removeFromTop (18));
-    status.removeFromTop (4);
-    stemsHintLabel.setBounds (status.removeFromTop (16));
-    status.removeFromTop (8);
-    stemsBounds = status.removeFromTop (status.getHeight());
-    stemsViewport.setBounds (stemsBounds);
-
-    progressCardBounds = {};
-    transportCardBounds = {};
-    masterVolumeCardBounds = {};
-    summaryCardBounds = {};
-    errorCardBounds = {};
-
-    auto action = actionPanelBounds.reduced (18);
-    rightPanelTitleLabel.setBounds (action.removeFromTop (18));
-    action.removeFromTop (8);
-    runButton.setBounds (0, 0, 0, 0);
-    const auto progressCardHeight = juce::jlimit (124, 152, juce::roundToInt ((float) action.getHeight() * 0.22f));
-    progressCardBounds = action.removeFromTop (progressCardHeight);
-    auto progress = progressCardBounds.reduced (12, 12);
-    statusLabel.setBounds (progress.removeFromTop (22));
-    progress.removeFromTop (4);
-    stepsLabel.setBounds (progress.removeFromTop (40));
-    progress.removeFromTop (4);
-    progressBar.setBounds (progress.removeFromTop (26));
-
-    action.removeFromTop (10);
-    const auto transportCardHeight = juce::jlimit (138, 174, juce::roundToInt ((float) action.getHeight() * 0.48f));
-    transportCardBounds = action.removeFromTop (transportCardHeight);
-    // Tighter vertical padding keeps the four content rows (transport, meta,
-    // speed pills, tempo inputs) inside the card at its minimum height.
-    auto transportPanel = transportCardBounds.reduced (12, 8);
-
-    auto transportRow = transportPanel.removeFromTop (40);
-    previewPlayButton.setBounds (transportRow.removeFromLeft (62));
-    transportRow.removeFromLeft (8);
-    previewStopButton.setBounds (transportRow.removeFromLeft (54));
-    transportRow.removeFromLeft (8);
-    previewLoopButton.setBounds (transportRow.removeFromLeft (54));
-    transportRow.removeFromLeft (8);
-    previewReturnButton.setBounds (transportRow.removeFromLeft (54));
-    transportRow.removeFromLeft (12);
-    metronomeToggle.setBounds (transportRow.removeFromLeft (74));
-    transportRow.removeFromLeft (8);
-    countInToggle.setBounds (transportRow.removeFromLeft (94));
-    transportRow.removeFromLeft (10);
-    clickVolumeSlider.setBounds (transportRow.removeFromLeft (64));
-    // Reveal/log actions live at the right edge of the transport row; a
-    // dedicated bottom row would overflow the card column at the default
-    // window height.
-    openLogButton.setBounds (transportRow.removeFromRight (120));
-    transportRow.removeFromRight (8);
-    openOutputButton.setBounds (transportRow.removeFromRight (120));
-
-    transportPanel.removeFromTop (6);
-    auto transportMeta = transportPanel.removeFromTop (18);
-    transportStatusLabel.setBounds (transportMeta.removeFromLeft (336));
-    transportTimeLabel.setBounds (transportMeta.removeFromRight (132));
-
-    transportPanel.removeFromTop (6);
-    auto lowerCluster = transportPanel.removeFromTop (52);
-    auto speedCluster = lowerCluster.removeFromLeft (316);
-    auto knobColumn = lowerCluster.removeFromRight (188);
-    lowerCluster.removeFromRight (8);
-    auto beatCluster = lowerCluster;
-
-    auto speedPillRow = speedCluster.removeFromTop (30);
-    speed35Button.setBounds (speedPillRow.removeFromLeft (46));
-    speedPillRow.removeFromLeft (6);
-    speed50Button.setBounds (speedPillRow.removeFromLeft (46));
-    speedPillRow.removeFromLeft (6);
-    speed75Button.setBounds (speedPillRow.removeFromLeft (46));
-    speedPillRow.removeFromLeft (6);
-    speed85Button.setBounds (speedPillRow.removeFromLeft (46));
-    speedPillRow.removeFromLeft (6);
-    speed100Button.setBounds (speedPillRow.removeFromLeft (54));
-
-    auto transposeRow = speedCluster;
-    transposeLabel.setBounds (transposeRow.removeFromLeft (58));
-    transposeRow.removeFromLeft (4);
-    transposeBox.setBounds (transposeRow.removeFromLeft (62));
-
-    auto beatRow = beatCluster.removeFromBottom (22);
-    beatRow.removeFromLeft (12);
-    bpmLabel.setBounds (beatRow.removeFromLeft (34));
-    beatRow.removeFromLeft (4);
-    bpmEditor.setBounds (beatRow.removeFromLeft (48));
-    beatRow.removeFromLeft (6);
-    bpmTapButton.setBounds (beatRow.removeFromLeft (46));
-    beatRow.removeFromLeft (14);
-    beatOffsetLabel.setBounds (beatRow.removeFromLeft (44));
-    beatRow.removeFromLeft (4);
-    beatOffsetEditor.setBounds (beatRow.removeFromLeft (52));
-    beatRow.removeFromLeft (14);
-    beatGroupLabel.setBounds (beatRow.removeFromLeft (40));
-    beatRow.removeFromLeft (4);
-    beatGroupEditor.setBounds (beatRow.removeFromLeft (56));
-    beatRow.removeFromLeft (6);
-    beatGroupPresetBox.setBounds (beatRow.removeFromLeft (72));
-
-    auto knobLabel = knobColumn.removeFromTop (14);
-    masterVolumeLabel.setBounds (knobLabel.withTrimmedLeft (2));
-    knobColumn.removeFromTop (6);
-    outputGainSlider.setBounds (knobColumn.removeFromTop (28));
-
-    action.removeFromTop (10);
-
-    playbackSpeedLabel.setBounds (0, 0, 0, 0);
-
-    cancelButton.setBounds (0, 0, 0, 0);
-
-    summaryCardBounds = {};
-    errorCardBounds = {};
-
-    if (activeTab == EditorTab::history)
+    auto area = getLocalBounds().reduced (16, 10);
+    if (area.isEmpty())
+        return;
+    juce::Array<juce::Component*> visible;
+    auto place = [&] (juce::Component& c, juce::Rectangle<int> r)
     {
-        auto historySource = sourcePanelBounds.reduced (22);
-        leftPanelTitleLabel.setBounds (historySource.removeFromTop (18));
-        historySource.removeFromTop (10);
-        historyBox.setBounds (historySource.removeFromTop (38));
-
-        auto historyCenter = statusPanelBounds.reduced (22);
-        centerPanelTitleLabel.setBounds (historyCenter.removeFromTop (18));
-        historyCenter.removeFromTop (10);
-        historyDetailLabel.setBounds (historyCenter.removeFromTop (260));
-
-        auto historyActions = actionPanelBounds.reduced (22);
-        rightPanelTitleLabel.setBounds (historyActions.removeFromTop (18));
-        historyActions.removeFromTop (10);
-        openHistoryOutputButton.setBounds (historyActions.removeFromTop (38).removeFromLeft (168));
-        historyActions.removeFromTop (10);
-        openHistoryLogButton.setBounds (historyActions.removeFromTop (38).removeFromLeft (148));
-        historyActions.removeFromTop (10);
-        openHistoryManifestButton.setBounds (historyActions.removeFromTop (38).removeFromLeft (182));
-    }
-    else if (activeTab == EditorTab::settings)
+        visible.add (&c);
+        c.setBounds (r);
+    };
+    auto take = [&] (juce::Rectangle<int>& row, juce::Component& c, int width, int gap = 5)
     {
-        auto settingsLeft = sourcePanelBounds.reduced (22);
-        leftPanelTitleLabel.setBounds (settingsLeft.removeFromTop (18));
-        settingsLeft.removeFromTop (10);
-        outputFormatBox.setBounds (settingsLeft.removeFromTop (36).removeFromLeft (188));
-        settingsLeft.removeFromTop (10);
-        mp3BitrateBox.setBounds (settingsLeft.removeFromTop (36).removeFromLeft (188));
-        settingsLeft.removeFromTop (14);
-        keepIntermediateToggle.setBounds (settingsLeft.removeFromTop (24));
-        writeManifestToggle.setBounds (settingsLeft.removeFromTop (24));
-        exportDebugToggle.setBounds (settingsLeft.removeFromTop (24));
-        settingsLeft.removeFromTop (10);
-        settingsPathLabel.setBounds (settingsLeft.removeFromTop (84));
+        place (c, row.removeFromLeft (width));
+        row.removeFromLeft (gap);
+    };
+    headerBounds = area.removeFromTop (49);
+    auto header = headerBounds.reduced (0, 6);
+    header.removeFromLeft (43);
+    take (header, titleLabel, 222, 14);
+    take (header, separationTabButton, 105);
+    take (header, historyTabButton, 94);
+    take (header, settingsTabButton, 94);
+    area.removeFromTop (8);
+    if (activeTab == EditorTab::separation)
+    {
+        place (exportButton, header.removeFromRight (114));
+        header.removeFromRight (8);
+        place (openOutputButton, header.removeFromRight (140));
+        transportCardBounds = area.removeFromBottom (116);
+        area.removeFromBottom (8);
+        sourcePanelBounds = area.removeFromLeft (juce::jlimit (248, 310, getWidth() / 5));
+        area.removeFromLeft (14);
+        auto library = sourcePanelBounds.reduced (12, 12);
+        place (leftPanelTitleLabel, library.removeFromTop (25));
+        library.removeFromTop (6);
+        auto actions = library.removeFromTop (38);
+        take (actions, addSongButton, (actions.getWidth() * 55 / 100), 6);
+        place (importLinkButton, actions);
+        if (! downloadedPaths.isEmpty())
+        {
+            library.removeFromTop (8);
+            place (downloadsBox, library.removeFromTop (34));
+        }
+        library.removeFromTop (12);
+        place (searchHeader, library.removeFromTop (36));
+        library.removeFromTop (8);
+        place (trackListBox, library);
+        emptyTrackStateLabel.setBounds (library.reduced (10).removeFromTop (88));
+        if (displayTrackItems.empty())
+            visible.add (&emptyTrackStateLabel);
 
-        auto settingsCenter = statusPanelBounds.reduced (22);
-        centerPanelTitleLabel.setBounds (settingsCenter.removeFromTop (18));
-        settingsCenter.removeFromTop (10);
-        mvsepInfoLabel.setBounds (settingsCenter.removeFromTop (64));
-        settingsCenter.removeFromTop (10);
-        auto settingsButtonRow = settingsCenter.removeFromTop (36);
-        refreshMvsepButton.setBounds (settingsButtonRow.removeFromLeft (150));
-        settingsButtonRow.removeFromLeft (10);
-        audioSettingsButton.setBounds (settingsButtonRow.removeFromLeft (150));
-        settingsCenter.removeFromTop (12);
-        settingsAudioLabel.setBounds (settingsCenter.removeFromTop (68));
-        settingsCenter.removeFromTop (10);
-        settingsHintLabel.setBounds (settingsCenter.removeFromTop (84));
+        progressCardBounds = area.removeFromBottom (39);
+        auto status = progressCardBounds.reduced (0, 4);
+        if (cachedStatus.running)
+        {
+            place (cancelButton, status.removeFromRight (92));
+            status.removeFromRight (6);
+            place (progressBar, status.removeFromRight (175));
+        }
+        if (cachedStatus.logFile.existsAsFile())
+            place (openLogButton, status.removeFromRight (100));
+        place (statusLabel, status);
 
-        auto settingsRight = actionPanelBounds.reduced (22);
-        rightPanelTitleLabel.setBounds (settingsRight.removeFromTop (18));
-        settingsRight.removeFromTop (10);
-        masterVolumeLabel.setBounds (settingsRight.removeFromTop (16));
-        settingsRight.removeFromTop (6);
-        outputGainSlider.setBounds (settingsRight.removeFromTop (30).removeFromLeft (204));
-        settingsRight.removeFromTop (14);
-        bypassToggle.setBounds (settingsRight.removeFromTop (24));
-        settingsRight.removeFromTop (16);
-        resultDetailLabel.setBounds (settingsRight.removeFromTop (84));
-        settingsRight.removeFromTop (10);
-        errorDetailLabel.setBounds (settingsRight.removeFromTop (72));
+        if (previewReaderSource == nullptr && stemTrackStates.empty() && ! cachedStatus.running)
+        {
+            waveformBounds = area;
+            const auto centre = area.getCentre();
+            place (centerPanelTitleLabel, area.withSizeKeepingCentre (640, 43).withCentre (centre.translated (0, 13)));
+            place (stemsHintLabel, area.withSizeKeepingCentre (640, 28).withCentre (centre.translated (0, 53)));
+            place (chooseInputButton, area.withSizeKeepingCentre (200, 43).withCentre (centre.translated (0, 117)));
+            place (waveformHintLabel, area.withSizeKeepingCentre (320, 26).withCentre (centre.translated (0, 162)));
+            waveformHintLabel.setJustificationType (juce::Justification::centred);
+        }
+        else
+        {
+            waveformHintLabel.setJustificationType (juce::Justification::centredRight);
+            auto title = area.removeFromTop (34);
+            place (waveformHintLabel, title.removeFromRight (title.getWidth() / 2));
+            place (waveformMetaLabel, title);
+            area.removeFromTop (6);
+            waveformBounds = area.removeFromTop (juce::jlimit (90, 156, getHeight() / 7));
+            place (originalWaveformView, waveformBounds);
+            area.removeFromTop (10);
+            auto modes = area.removeFromTop (36);
+            take (modes, originalButton, 92);
+            take (modes, guitarButton, 114);
+            take (modes, backingButton, 135);
+            take (modes, mixButton, 84);
+            if (stemTrackStates.size() > 2 && std::any_of (stemTrackStates.begin(), stemTrackStates.end(),
+                    [] (const auto& st) { return st.stemName == "LEAD_GUITAR"; }))
+                place (detailsButton, modes.removeFromRight (182));
+            area.removeFromTop (9);
+            stemsBounds = area;
+            if (stemTrackStates.empty())
+                place (stemsHintLabel, area);
+            else
+                place (stemsViewport, area);
+            refreshStemLanes();
+
+        }
+
+        auto desk = transportCardBounds.reduced (14, 10);
+        auto top = desk.removeFromTop (38);
+        auto low = desk.removeFromBottom (36);
+        take (top, previewReturnButton, 38);
+        take (top, previewPlayButton, 42);
+        take (top, previewStopButton, 38, 10);
+        take (top, transportTimeLabel, 142);
+        take (top, markAButton, 42);
+        take (top, markBButton, 42);
+        take (top, previewLoopButton, 40, 16);
+        take (top, playbackSpeedLabel, 60);
+        for (auto* b : { &speed35Button, &speed50Button, &speed75Button, &speed85Button, &speed100Button })
+            take (top, *b, getWidth() > 1260 ? 62 : 53, 3);
+        top.removeFromLeft (12);
+        take (top, transposeLabel, 64);
+        take (top, transposeBox, 98);
+        place (resetButton, top.removeFromRight (126));
+        take (low, metronomeToggle, 88);
+        take (low, countInToggle, 97);
+        take (low, clickVolumeLabel, 46, 0);
+        take (low, clickVolumeSlider, juce::jlimit (90, 149, getWidth() / 11), 15);
+        take (low, bpmLabel, 42, 2);
+        take (low, bpmEditor, 60);
+        take (low, bpmTapButton, 54, 12);
+        take (low, beatOffsetLabel, 83);
+        take (low, beatOffsetEditor, 64, 12);
+        take (low, beatGroupLabel, 55, 3);
+        take (low, beatGroupEditor, 70);
+        take (low, beatGroupPresetBox, 85);
+        auto master = low.removeFromRight (juce::jmin (low.getWidth(), 260));
+        take (master, masterVolumeLabel, 67, 0);
+        place (outputGainSlider, master);
     }
-
-    refreshVisibleSections();
-    refreshStemLanes();
+    else
+    {
+        sourcePanelBounds = area;
+        auto page = area.reduced (36, 25);
+        place (leftPanelTitleLabel, page.removeFromTop (38));
+        page.removeFromTop (12);
+        if (activeTab == EditorTab::history)
+        {
+            place (historyBox, page.removeFromTop (42));
+            page.removeFromTop (18);
+            auto actions = page.removeFromTop (38);
+            take (actions, openHistoryOutputButton, 166);
+            take (actions, openHistoryManifestButton, 166);
+            take (actions, openHistoryLogButton, 166);
+            page.removeFromTop (20);
+            place (historyDetailLabel, page);
+        }
+        else
+        {
+            place (settingsPathLabel, page.removeFromTop (42));
+            for (auto* toggle : { &writeManifestToggle, &keepIntermediateToggle, &exportDebugToggle })
+                place (*toggle, page.removeFromTop (38));
+            page.removeFromTop (20);
+            place (rightPanelTitleLabel, page.removeFromTop (33));
+            place (settingsAudioLabel, page.removeFromTop (39));
+            if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+                place (audioSettingsButton, page.removeFromTop (38).removeFromLeft (192));
+            else
+                place (bypassToggle, page.removeFromTop (38));
+            page.removeFromTop (20);
+            place (centerPanelTitleLabel, page.removeFromTop (32));
+            place (settingsHintLabel, page.removeFromTop (52));
+            auto account = page.removeFromTop (40);
+            take (account, refreshMvsepButton, 192, 15);
+            place (mvsepInfoLabel, account);
+        }
+    }
+    for (auto* c : getChildren())
+        if (dynamic_cast<juce::ResizableCornerComponent*> (c) == nullptr && dynamic_cast<juce::ResizableBorderComponent*> (c) == nullptr)
+            c->setVisible (visible.contains (c));
+    repaint();
 }
 
 void GuitarStemSplitAudioProcessorEditor::timerCallback()
 {
-    if (! standaloneWindowConfigured)
+    if (! standaloneWindowConfigured && audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
         configureStandaloneWindow();
 
     // Full rate only while something actually animates; idle polling runs at
@@ -1839,8 +1714,6 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
     }
 
     const auto now = juce::Time::getMillisecondCounter();
-    if (countInPending && countInEndAtMs != 0 && now >= countInEndAtMs)
-        finishCountInAndPlay();
     if (workspaceDirty && (now - lastWorkspaceSaveAtMs) >= 1500u)
         saveWorkspaceStateNow();
     if (delayedTrackRefreshAtMs != 0 && now >= delayedTrackRefreshAtMs)
@@ -1872,15 +1745,15 @@ void GuitarStemSplitAudioProcessorEditor::timerCallback()
         monitorLabel.setText (Strings::tr ("Log: ") + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
 
     refreshTrackLibrary();
-    cachedStatus = audioProcessor.getBackendBridge().getStatus();
     refreshSettingsSummary();
-    updateStatusText (cachedStatus);
     refreshHistory();
 }
 
 void GuitarStemSplitAudioProcessorEditor::configureStandaloneWindow()
 {
    #if JucePlugin_Build_Standalone
+    if (audioProcessor.wrapperType != juce::AudioProcessor::wrapperType_Standalone)
+        return;
     if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
     {
         if (! standaloneWindowConfigured)
@@ -1904,46 +1777,38 @@ void GuitarStemSplitAudioProcessorEditor::configureStandaloneWindow()
 
 void GuitarStemSplitAudioProcessorEditor::backendStatusChanged (const BackendBridge::Status& newStatus)
 {
+    const auto layoutChanged = cachedStatus.running != newStatus.running || newStatus.finished;
     cachedStatus = newStatus;
-    if (! newStatus.running && pendingTrack.has_value())
+    if (newStatus.finished && pendingTrack && pendingTrack->id == newStatus.jobId)
     {
-        preferredTrackFilePath = pendingTrack->filePath;
-        preferredTrackOutputDirectory = pendingTrack->outputDirectory;
-
-        if (newStatus.finished && ! newStatus.failed)
+        auto result = *pendingTrack;
+        const bool follow = selectedTrackId == result.id && activeTrackMetadata && activeTrackMetadata->id == result.id;
+        result.success = ! newStatus.failed && newStatus.manifestFile.existsAsFile();
+        result.manifestPath = result.success ? newStatus.manifestFile.getFullPathName() : juce::String();
+        result.outputDirectory = newStatus.outputDirectory.getFullPathName();
+        result.status = result.success ? "Ready" : "Failed";
+        pendingTrack.reset();
+        preferredTrackFilePath.clear();
+        preferredTrackOutputDirectory.clear();
+        trackDatabase.refreshFromHistory();
+        for (const auto& item : trackDatabase.getTracks())
+            if (item.id == result.id)
+                result = item;
+        rebuildVisibleTrackList();
+        if (follow)
         {
-            pendingTrack->status = "Ready";
-            pendingTrack->success = true;
-            if (newStatus.manifestFile.existsAsFile())
+            loadTrackPreview (result);
+            if (result.success && stemTrackStates.empty())
             {
-                pendingTrack->manifestPath = newStatus.manifestFile.getFullPathName();
-                const auto parsed = juce::JSON::parse (newStatus.manifestFile.loadFileAsString());
-                auto* object = parsed.getDynamicObject();
-                if (object != nullptr)
-                {
-                    const auto bpm = extractManifestTrackField (juce::var (object), "bpm");
-                    const auto key = extractManifestTrackField (juce::var (object), "key");
-                    if (bpm.isNotEmpty())
-                        pendingTrack->bpm = bpm;
-                    if (key.isNotEmpty())
-                        pendingTrack->key = key;
-                }
+                cachedStatus.warning = Strings::tr ("No playable stems. Add this song to split it.");
             }
         }
-        else if (newStatus.failed)
-        {
-            pendingTrack->status = "Failed";
-            pendingTrack->success = false;
-        }
-        else
-        {
-            pendingTrack->status = "Finishing";
-        }
-
-        refreshTrackLibrary (true);
-        delayedTrackRefreshAtMs = juce::Time::getMillisecondCounter() + 400u;
+        refreshHistory (true);
     }
     updateStatusText (cachedStatus);
+    refreshPracticeButtons();
+    if (layoutChanged || (activeTab == EditorTab::separation && openLogButton.isVisible() != cachedStatus.logFile.existsAsFile()))
+        resized();
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshUi()
@@ -1957,10 +1822,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshUi()
         monitorLabel.setText (Strings::tr ("Log: ") + output.getChildFile ("guitar_stem_split.log").getFullPathName(), juce::dontSendNotification);
 
     refreshTrackLibrary();
-    cachedStatus = audioProcessor.getBackendBridge().getStatus();
     refreshSettingsSummary();
     refreshPreviewState();
-    updateStatusText (cachedStatus);
     refreshHistory();
 }
 
@@ -1978,47 +1841,20 @@ void GuitarStemSplitAudioProcessorEditor::refreshTrackLibrary (bool force)
 
     lastTrackLibraryPollMs = now;
     const auto changed = trackDatabase.refreshFromHistory();
-    const auto resolvedPendingTrack = tryResolvePendingTrackFromHistory();
-    const auto pendingMismatch = pendingTrack.has_value()
-                                   ? (fullTrackItems.empty() || fullTrackItems.front().id != pendingTrack->id)
-                                   : (! fullTrackItems.empty() && fullTrackItems.front().status == "Processing");
-
-    if (changed || resolvedPendingTrack || pendingMismatch || fullTrackItems.empty())
+    if (changed || force || (fullTrackItems.empty() && ! trackDatabase.getTracks().empty()))
         rebuildVisibleTrackList();
-
     emptyTrackStateLabel.setVisible (activeTab == EditorTab::separation && displayTrackItems.empty());
-}
-
-bool GuitarStemSplitAudioProcessorEditor::tryResolvePendingTrackFromHistory()
-{
-    if (! pendingTrack.has_value())
-        return false;
-
-    for (const auto& track : trackDatabase.getTracks())
-    {
-        const auto sameFile = trackPathsMatch (track.filePath, pendingTrack->filePath);
-        const auto sameOutput = trackPathsMatch (track.outputDirectory, pendingTrack->outputDirectory);
-
-        if (sameFile && sameOutput)
-        {
-            selectedTrackId = track.id;
-            preferredTrackFilePath = track.filePath;
-            preferredTrackOutputDirectory = track.outputDirectory;
-            pendingTrack.reset();
-            delayedTrackRefreshAtMs = 0;
-            return true;
-        }
-    }
-
-    return false;
 }
 
 void GuitarStemSplitAudioProcessorEditor::rebuildVisibleTrackList()
 {
     fullTrackItems = trackDatabase.getTracks();
 
-    if (pendingTrack.has_value())
+    if (pendingTrack)
+    {
+        std::erase_if (fullTrackItems, [this] (const auto& t) { return t.id == pendingTrack->id; });
         fullTrackItems.insert (fullTrackItems.begin(), *pendingTrack);
+    }
 
     updateFilter (trackSearchText);
 }
@@ -2056,12 +1892,7 @@ void GuitarStemSplitAudioProcessorEditor::updateFilter (const juce::String& sear
         juce::dontSendNotification);
 
     trackListBox.updateContent();
-    if (! displayTrackItems.empty())
-    {
-        trackListBox.scrollToEnsureRowIsOnscreen (0);
-        if (auto* viewport = trackListBox.getViewport())
-            viewport->setViewPosition (viewport->getViewPositionX(), 0);
-    }
+    emptyTrackStateLabel.setVisible (activeTab == EditorTab::separation && displayTrackItems.empty());
 
     restoreTrackSelection();
 }
@@ -2071,7 +1902,6 @@ void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
     if (displayTrackItems.empty())
     {
         trackListBox.deselectAllRows();
-        selectedTrackId.clear();
         return;
     }
 
@@ -2086,7 +1916,7 @@ void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
         }
     }
 
-    if (rowToSelect < 0 && preferredTrackFilePath.isNotEmpty())
+    if (selectedTrackId.isEmpty() && rowToSelect < 0 && preferredTrackFilePath.isNotEmpty())
     {
         for (int index = 0; index < (int) displayTrackItems.size(); ++index)
         {
@@ -2106,115 +1936,76 @@ void GuitarStemSplitAudioProcessorEditor::restoreTrackSelection()
         }
     }
 
+    if (rowToSelect < 0 && (selectedTrackId.isNotEmpty() || (previewReaderSource && ! activeTrackMetadata)))
+    {
+        trackListBox.deselectAllRows();
+        return;
+    }
     if (rowToSelect < 0)
         rowToSelect = 0;
 
     trackListBox.selectRow (rowToSelect, true, true);
+    selectedRowsChanged (rowToSelect);
 }
 
 void GuitarStemSplitAudioProcessorEditor::loadTrackPreview (const TrackMetadata& track)
 {
-    saveWorkspaceStateNow();
-    activeTrackMetadata = track;
-    activeMetronomeBpm = track.bpm.getDoubleValue();
-    activeBeatOffsetSeconds = 0.0;
-    activeBeatGroups = { 4 };
-    if (activeMetronomeBpm <= 0.0)
-        metronomeSource.stop();
+    // A selection can change while its previous save is still in flight.
+    // Never carry volatile practice controls across tracks.
+    const auto next = track;
+    clearTrackPreview();
+    activeTrackMetadata = next;
+    selectedTrackId = next.id;
+    activeMetronomeBpm = next.bpm.getDoubleValue();
     metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
-    metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
-    metronomeSource.setBeatGroupPattern (activeBeatGroups);
-    refreshMetronomeControls();
-    refreshTempoEditors();
-
-    const juce::File inputFile (track.filePath);
-    if (! inputFile.existsAsFile())
-    {
-        clearTrackPreview();
-        return;
-    }
-
-    previewTransport.stop();
-    stopStemMonitoring();
-    previewPlaybackActive = false;
-    activeClickVolume = 1.0;
-    clickVolumeSlider.setValue (1.0, juce::dontSendNotification);
-    metronomeSource.setClickVolume (1.0);
-    for (auto& stemState : stemTrackStates)
-        stemState.volume = 1.0;
-    for (auto* lane : stemLanes)
-        lane->setVolume (1.0);
-    masterTimelineSeconds = 0.0;
-    masterTimelineAnchorSeconds = 0.0;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-    loopEnabled = false;
-    loopStartSeconds = 0.0;
-    loopEndSeconds = 0.0;
-
+    const juce::File inputFile (next.filePath);
     audioProcessor.setSelectedInputFile (inputFile);
+    if (next.outputDirectory.isNotEmpty())
+        audioProcessor.setSelectedOutputDirectory (juce::File (next.outputDirectory));
+    openOutputButton.setEnabled (audioProcessor.getSelectedOutputDirectory().isDirectory());
 
-    if (track.outputDirectory.isNotEmpty())
-        audioProcessor.setSelectedOutputDirectory (juce::File (track.outputDirectory));
-
-    lastPreviewFile = inputFile;
-    originalWaveformView.setFile (inputFile);
-    loadStandalonePreviewFile (inputFile);
-
-    if (track.manifestPath.isNotEmpty())
+    if (inputFile.existsAsFile() && loadStandalonePreviewFile (inputFile))
     {
-        const juce::File manifestFile (track.manifestPath);
+        lastPreviewFile = inputFile;
+        originalWaveformView.setFile (inputFile);
+    }
+    if (next.manifestPath.isNotEmpty())
+    {
+        const juce::File manifestFile (next.manifestPath);
         if (manifestFile.existsAsFile())
-        {
             loadStemLanesFromManifest (manifestFile);
-            applyWorkspaceStateForActiveTrack();
-            refreshPreviewState();
-            return;
-        }
     }
 
-    selectedStemLaneIndices.clear();
-    stemSelectionAnchorIndex = -1;
-    stemTrackStates.clear();
-    loadedManifestFile = juce::File();
-    loadedManifestModified = {};
-    for (auto* lane : stemLanes)
+    if (previewReaderSource == nullptr && ! stemTrackStates.empty())
     {
-        lane->setVisible (false);
-        lane->clearStem();
+        monitorMode = MonitorMode::custom;
+        originalWaveformView.setFile (stemTrackStates.front().file);
     }
-    refreshStemSelectionVisuals();
-    stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
+    applyWorkspaceStateForActiveTrack();
+    if (useGuitarDetails)
+    {
+        detailsExpanded = true;
+        refreshStemLanes();
+    }
+    updateStemMixControls();
+    rebuildStemMonitorInputs();
+    refreshTempoEditors();
+    refreshMetronomeControls();
     refreshPreviewState();
+    resized();
 }
 
 void GuitarStemSplitAudioProcessorEditor::clearTrackPreview()
 {
     saveWorkspaceStateNow();
+    practicePlayback.stop();
     selectedTrackId.clear();
-    previewTransport.stop();
-    stopStemMonitoring();
-    previewPlaybackActive = false;
-    activeClickVolume = 1.0;
-    clickVolumeSlider.setValue (1.0, juce::dontSendNotification);
-    metronomeSource.setClickVolume (1.0);
-    for (auto& stemState : stemTrackStates)
-        stemState.volume = 1.0;
-    for (auto* lane : stemLanes)
-        lane->setVolume (1.0);
-    masterTimelineSeconds = 0.0;
-    masterTimelineAnchorSeconds = 0.0;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
     audioProcessor.setSelectedInputFile (juce::File());
     audioProcessor.setSelectedOutputDirectory (juce::File());
+    openOutputButton.setEnabled (false);
     clearStandalonePreviewFile();
     activeTrackMetadata.reset();
-    activeMetronomeBpm = 0.0;
-    activeBeatOffsetSeconds = 0.0;
-    activeBeatGroups = { 4 };
-    metronomeSource.stop();
-    metronomeSource.setBeatGroupPattern (activeBeatGroups);
-    refreshMetronomeControls();
-    refreshTempoEditors();
+    stemsMixer.removeAllInputs();
     stemTrackStates.clear();
     selectedStemLaneIndices.clear();
     stemSelectionAnchorIndex = -1;
@@ -2224,16 +2015,54 @@ void GuitarStemSplitAudioProcessorEditor::clearTrackPreview()
     {
         lane->setVisible (false);
         lane->clearStem();
+        lane->setVolume (1.0);
     }
+    stemsHintLabel.setText (Strings::tr ("Separated stems will appear here after a successful run."), juce::dontSendNotification);
     refreshStemSelectionVisuals();
-    refreshPreviewState();
+    resetPracticeSettings();
+    resized();
+}
+
+void GuitarStemSplitAudioProcessorEditor::resetPracticeSettings()
+{
+    practicePlayback.stop();
+    metronomeSource.stop();
+    setAllPreviewPositions (0.0);
+    countInPending = false;
+    metronomeEnabled = countInEnabled = false;
+    activeClickVolume = 1.0;
+    clickVolumeSlider.setValue (1.0, juce::dontSendNotification);
+    metronomeSource.setClickVolume (1.0);
+    bpmTapTimestamps.clear();
+    activeMetronomeBpm = activeTrackMetadata ? activeTrackMetadata->bpm.getDoubleValue() : 0.0;
+    activeBeatOffsetSeconds = 0.0;
+    activeBeatGroups = { 4 };
+    metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
+    metronomeSource.setBeatOffsetSeconds (0.0);
+    metronomeSource.setBeatGroupPattern (activeBeatGroups);
+    loopStartSeconds = loopEndSeconds = 0.0;
+    loopEnabled = false;
+    originalWaveformView.clearLoopRegion();
+    selectedTransposeSemiTones = 0;
+    selectedPlaybackRate = 1.0;
+    realtimeStretchSource.setPitchSemiTones (0);
+    realtimeStretchSource.setRate (1.0);
+    practicePlayback.setRate (1.0);
+    for (auto& state : stemTrackStates)
+        state.volume = 1.0;
+    selectMonitorMode (MonitorMode::original);
+    refreshMetronomeControls();
+    refreshTempoEditors();
+    workspaceDirty = activeTrackMetadata.has_value();
 }
 
 void GuitarStemSplitAudioProcessorEditor::showSplitConfigurationDialog()
 {
+    if (audioProcessor.getBackendBridge().getStatus().running)
+        return;
     SplitConfiguration configuration;
     configuration.inputFile = audioProcessor.getSelectedInputFile();
-    configuration.outputDirectory = audioProcessor.getSelectedOutputDirectory();
+    configuration.outputDirectory = exportBase;
     configuration.preset = audioProcessor.getSelectedPreset();
     configuration.modelPreset = audioProcessor.getSelectedModelPreset();
     configuration.processMode = audioProcessor.getSelectedProcessMode();
@@ -2242,21 +2071,22 @@ void GuitarStemSplitAudioProcessorEditor::showSplitConfigurationDialog()
     configuration.mp3BitrateKbps = audioProcessor.getSelectedMp3Bitrate();
 
     auto dialog = std::make_unique<SplitConfigurationDialog> (configuration);
-    dialog->onStart = [this] (SplitConfiguration config)
+    dialog->onStart = [safe = juce::Component::SafePointer (this)] (SplitConfiguration config)
     {
-        startSplitFromConfiguration (config);
+        if (safe != nullptr)
+            safe->startSplitFromConfiguration (config);
     };
 
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (dialog.release());
-    options.dialogTitle = "Add Song to Split";
+    options.dialogTitle = Strings::tr ("Add Song to Split");
     options.dialogBackgroundColour = Theme::panel();
     options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = false;
     options.resizable = true;
     options.componentToCentreAround = this;
     if (auto* dialogWindow = options.launchAsync())
-        dialogWindow->setResizeLimits (720, 620, 1200, 900);
+        dialogWindow->setResizeLimits (720, 538, 1200, 900);
 }
 
 void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const SplitConfiguration& configuration)
@@ -2267,16 +2097,15 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
         return;
     }
 
+    if (audioProcessor.getBackendBridge().getStatus().running || (configuration.guitarSplitter == "mvsep" && ! configuration.cloudConsent))
+        return;
+    const auto jobId = juce::Uuid().toString();
+    exportBase = configuration.outputDirectory == juce::File() ? defaultOutputDirectoryForInput (configuration.inputFile)
+                                                             : configuration.outputDirectory;
+    const auto resolvedOutputDirectory = exportBase.getChildFile (
+        juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S") + " - " + jobId.substring (0, 8));
     audioProcessor.setSelectedInputFile (configuration.inputFile);
-    if (configuration.outputDirectory != juce::File())
-        audioProcessor.setSelectedOutputDirectory (configuration.outputDirectory);
-
-    auto resolvedOutputDirectory = audioProcessor.getSelectedOutputDirectory();
-    if (resolvedOutputDirectory == juce::File())
-        resolvedOutputDirectory = defaultOutputDirectoryForInput (configuration.inputFile);
-
-    if (resolvedOutputDirectory != juce::File())
-        audioProcessor.setSelectedOutputDirectory (resolvedOutputDirectory);
+    audioProcessor.setSelectedOutputDirectory (resolvedOutputDirectory);
 
     audioProcessor.setSelectedPreset (configuration.preset);
     audioProcessor.setSelectedModelPreset (configuration.modelPreset);
@@ -2286,13 +2115,13 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
     audioProcessor.setSelectedMp3Bitrate (configuration.mp3BitrateKbps);
 
     TrackMetadata pending;
-    pending.id = "pending-" + juce::Uuid().toString();
+    pending.id = jobId;
     pending.title = configuration.inputFile.getFileNameWithoutExtension();
     pending.filePath = configuration.inputFile.getFullPathName();
     pending.bpm = "--";
     pending.key = "--";
     pending.separationDate = juce::Time::getCurrentTime();
-    pending.manifestPath = resolvedOutputDirectory.getChildFile ("manifest.json").getFullPathName();
+
     pending.outputDirectory = resolvedOutputDirectory.getFullPathName();
     pending.status = "Processing";
     pending.summary = describeWorkflow (configuration.processMode, configuration.guitarSplitter, configuration.modelPreset)
@@ -2302,22 +2131,17 @@ void GuitarStemSplitAudioProcessorEditor::startSplitFromConfiguration (const Spl
     if (searchHeader.getText().isNotEmpty())
         searchHeader.clear();
 
+    if (! audioProcessor.launchCurrentJob (jobId))
+    {
+        statusLabel.setText (Strings::tr ("Unable to launch split. Verify the selected file and output path."), juce::dontSendNotification);
+        return;
+    }
     pendingTrack = pending;
-    preferredTrackFilePath = pending.filePath;
-    preferredTrackOutputDirectory = pending.outputDirectory;
+    preferredTrackFilePath.clear();
+    preferredTrackOutputDirectory.clear();
     selectedTrackId = pending.id;
     rebuildVisibleTrackList();
-    loadTrackPreview (pending);
-
-    runButton.setButtonText (runActionLabel (configuration.processMode, configuration.guitarSplitter, configuration.modelPreset));
-
-    if (! audioProcessor.launchCurrentJob())
-    {
-        pendingTrack.reset();
-        delayedTrackRefreshAtMs = 0;
-        refreshTrackLibrary (true);
-        statusLabel.setText (Strings::tr ("Unable to launch split. Verify the selected file and output path."), juce::dontSendNotification);
-    }
+    backendStatusChanged (audioProcessor.getBackendBridge().getStatus());
 }
 
 void GuitarStemSplitAudioProcessorEditor::deleteTrackEntry (const juce::String& trackId)
@@ -2355,7 +2179,8 @@ void GuitarStemSplitAudioProcessorEditor::deleteTrackEntry (const juce::String& 
     if (pendingTrack.has_value() && pendingTrack->id == trackId)
         pendingTrack.reset();
 
-    selectedTrackId = nextSelectedId;
+    if (trackId == selectedTrackId)
+        selectedTrackId = nextSelectedId;
     if (preferredTrackFilePath.isNotEmpty() && inDisplay->filePath == preferredTrackFilePath)
     {
         preferredTrackFilePath.clear();
@@ -2379,13 +2204,16 @@ void GuitarStemSplitAudioProcessorEditor::deleteSelectedTrackEntry()
 
 void GuitarStemSplitAudioProcessorEditor::launchInputChooser()
 {
-    inputChooser = std::make_unique<juce::FileChooser> ("Choose a song to split", juce::File(), "*.wav;*.mp3;*.flac;*.m4a");
+    inputChooser = std::make_unique<juce::FileChooser> (Strings::tr ("Choose a song to split"), juce::File(), "*.wav;*.mp3;*.flac;*.m4a");
     inputChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                [this] (const juce::FileChooser& chooser)
                                {
                                    const auto result = chooser.getResult();
-                                   if (result.existsAsFile())
+                                   if (result.existsAsFile() && ! cachedStatus.running)
+                                   {
                                        importAudioFile (result);
+                                       showSplitConfigurationDialog();
+                                   }
                                    refreshUi();
                                 });
 }
@@ -2458,7 +2286,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshTabState()
     {
         case EditorTab::separation:
             leftPanelTitleLabel.setText (Strings::tr ("Track Explorer"), juce::dontSendNotification);
-            centerPanelTitleLabel.setText ("Separation Status", juce::dontSendNotification);
+            centerPanelTitleLabel.setText (Strings::tr ("Drop a song to practice"), juce::dontSendNotification);
+            styleLabel (centerPanelTitleLabel, 27.f, Theme::text(), juce::Justification::centred);
             rightPanelTitleLabel.setText ("Transport & Actions", juce::dontSendNotification);
             break;
         case EditorTab::history:
@@ -2468,104 +2297,19 @@ void GuitarStemSplitAudioProcessorEditor::refreshTabState()
             break;
         case EditorTab::settings:
             leftPanelTitleLabel.setText (Strings::tr ("Defaults"), juce::dontSendNotification);
+            styleLabel (centerPanelTitleLabel, 16.f, Theme::text());
             centerPanelTitleLabel.setText (Strings::tr ("Integration"), juce::dontSendNotification);
             rightPanelTitleLabel.setText (Strings::tr ("Monitoring"), juce::dontSendNotification);
             break;
     }
 }
 
-void GuitarStemSplitAudioProcessorEditor::refreshVisibleSections()
-{
-    const auto separationVisible = activeTab == EditorTab::separation;
-    const auto historyVisible = activeTab == EditorTab::history;
-    const auto settingsVisible = activeTab == EditorTab::settings;
 
-    for (juce::Component* component : { static_cast<juce::Component*> (&trackListBox),
-                                        static_cast<juce::Component*> (&addSongButton),
-                                        static_cast<juce::Component*> (&searchHeader),
-                                        static_cast<juce::Component*> (&emptyTrackStateLabel),
-                                        static_cast<juce::Component*> (&waveformMetaLabel),
-                                        static_cast<juce::Component*> (&waveformHintLabel),
-                                        static_cast<juce::Component*> (&stemsTitleLabel),
-                                        static_cast<juce::Component*> (&stemsHintLabel) })
-        component->setVisible (separationVisible);
-
-    inputPathLabel.setVisible (false);
-    outputPathLabel.setVisible (false);
-
-    for (juce::Component* component : { static_cast<juce::Component*> (&chooseInputButton),
-                                        static_cast<juce::Component*> (&chooseOutputButton),
-                                        static_cast<juce::Component*> (&ultraButton),
-                                        static_cast<juce::Component*> (&balancedButton),
-                                        static_cast<juce::Component*> (&fasterButton),
-                                        static_cast<juce::Component*> (&localButton),
-                                        static_cast<juce::Component*> (&mvsepButton) })
-        component->setVisible (false);
-
-    for (juce::Component* component : { static_cast<juce::Component*> (&statusLabel),
-                                        static_cast<juce::Component*> (&progressBar),
-                                        static_cast<juce::Component*> (&stepsLabel),
-                                        static_cast<juce::Component*> (&manifestLabel),
-                                        static_cast<juce::Component*> (&originalWaveformView),
-                                        static_cast<juce::Component*> (&stemsViewport),
-                                        static_cast<juce::Component*> (&previewPlayButton),
-                                        static_cast<juce::Component*> (&previewStopButton),
-                                        static_cast<juce::Component*> (&previewLoopButton),
-                                        static_cast<juce::Component*> (&previewReturnButton),
-                                        static_cast<juce::Component*> (&transportStatusLabel),
-                                        static_cast<juce::Component*> (&transportTimeLabel),
-                                        static_cast<juce::Component*> (&playbackSpeedLabel),
-                                        static_cast<juce::Component*> (&speed35Button),
-                                        static_cast<juce::Component*> (&speed50Button),
-                                        static_cast<juce::Component*> (&speed75Button),
-                                        static_cast<juce::Component*> (&speed85Button),
-                                        static_cast<juce::Component*> (&speed100Button),
-                                        static_cast<juce::Component*> (&masterVolumeLabel),
-                                        static_cast<juce::Component*> (&outputGainSlider),
-                                        static_cast<juce::Component*> (&summaryTitleLabel),
-                                        static_cast<juce::Component*> (&resultDetailLabel),
-                                        static_cast<juce::Component*> (&errorTitleLabel),
-                                        static_cast<juce::Component*> (&errorDetailLabel),
-                                        static_cast<juce::Component*> (&cancelButton),
-                                        static_cast<juce::Component*> (&openOutputButton),
-                                        static_cast<juce::Component*> (&openLogButton) })
-        component->setVisible (separationVisible);
-
-    runButton.setVisible (false);
-
-    for (juce::Component* component : { static_cast<juce::Component*> (&historyBox),
-                                        static_cast<juce::Component*> (&historyDetailLabel),
-                                        static_cast<juce::Component*> (&openHistoryOutputButton),
-                                        static_cast<juce::Component*> (&openHistoryLogButton),
-                                        static_cast<juce::Component*> (&openHistoryManifestButton) })
-        component->setVisible (historyVisible);
-
-    for (juce::Component* component : { static_cast<juce::Component*> (&outputFormatBox),
-                                        static_cast<juce::Component*> (&mp3BitrateBox),
-                                        static_cast<juce::Component*> (&keepIntermediateToggle),
-                                        static_cast<juce::Component*> (&writeManifestToggle),
-                                        static_cast<juce::Component*> (&exportDebugToggle),
-                                        static_cast<juce::Component*> (&mvsepInfoLabel),
-                                        static_cast<juce::Component*> (&refreshMvsepButton),
-                                        static_cast<juce::Component*> (&audioSettingsButton),
-                                        static_cast<juce::Component*> (&settingsPathLabel),
-                                        static_cast<juce::Component*> (&settingsAudioLabel),
-                                        static_cast<juce::Component*> (&settingsHintLabel),
-                                        static_cast<juce::Component*> (&bypassToggle) })
-        component->setVisible (settingsVisible);
-
-    summaryTitleLabel.setVisible (false);
-    resultDetailLabel.setVisible (false);
-    errorTitleLabel.setVisible (false);
-    errorDetailLabel.setVisible (false);
-}
 
 void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
 {
-    syncMetronomeToPlaybackState();
-
     const auto input = audioProcessor.getSelectedInputFile();
-    if (input != lastPreviewFile && previewReaderSource == nullptr)
+    if (input != lastPreviewFile && previewReaderSource == nullptr && stemTrackStates.empty())
     {
         lastPreviewFile = input;
         if (input.existsAsFile())
@@ -2578,69 +2322,43 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
         originalWaveformView.setDragActive (true);
 
     const auto lengthSeconds = getCurrentPreviewLengthSeconds();
-    auto timelinePositionSeconds = getSynchronizedTimelinePositionSeconds();
-    auto displayPositionSeconds = timelinePositionSeconds;
-
-    if (! shouldMonitorStems()
-        && previewPlaybackActive
-        && ! previewTransport.isPlaying()
-        && shouldRestartPreviewFromBeginning (timelinePositionSeconds, lengthSeconds))
-    {
-        previewPlaybackActive = false;
-        masterTimelineAnchorSeconds = lengthSeconds;
-        masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-    }
-
-    const auto previewRunning = previewPlaybackActive;
+    practicePlayback.setLoop (loopStartSeconds, loopEnabled ? loopEndSeconds : 0.0);
+    const auto displayPositionSeconds = getSynchronizedTimelinePositionSeconds();
+    const auto previewRunning = practicePlayback.isRunning();
     previewPlaybackActive = previewRunning;
-
-    if (loopEnabled && loopEndSeconds > loopStartSeconds && previewRunning && timelinePositionSeconds >= loopEndSeconds)
-    {
-        setAllPreviewPositions (loopStartSeconds);
-        timelinePositionSeconds = loopStartSeconds;
-        displayPositionSeconds = loopStartSeconds;
-        masterTimelineSeconds = loopStartSeconds;
-        masterTimelineAnchorSeconds = loopStartSeconds;
-        masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-    }
+    if (! previewRunning && previewAudioCallbackAttached)
+        detachPreviewAudioCallbackIfNeeded();
+    stemsMonitoringActive = previewRunning && shouldMonitorStems();
+    countInPending = practicePlayback.isCountingIn();
+    syncMetronomeToPlaybackState();
 
     originalWaveformView.setPlayheadSeconds (displayPositionSeconds, lengthSeconds);
-    if (loopEndSeconds > loopStartSeconds)
-        originalWaveformView.setLoopRegion (loopStartSeconds, loopEndSeconds);
-    else
-        originalWaveformView.clearLoopRegion();
-
-    if (input.existsAsFile())
+    if (previewReaderSource != nullptr || ! stemTrackStates.empty())
     {
-        waveformMetaLabel.setText (Strings::tr ("Original track | ") + input.getFileName(), juce::dontSendNotification);
-        waveformHintLabel.setText (
-            dragActive ? "Release to import this file into the original-track preview."
-                       : "Click or drag to seek. [ and ] set loop points snapped to the beat grid (Shift for free placement); Alt-drag aligns the grid.",
-            juce::dontSendNotification
-        );
+        waveformMetaLabel.setText (activeTrackMetadata ? activeTrackMetadata->title : input.getFileNameWithoutExtension(), juce::dontSendNotification);
+        const auto hint = loopEndSeconds > loopStartSeconds
+            ? "A   " + juce::String (loopStartSeconds, 2) + " s     /     B   " + juce::String (loopEndSeconds, 2) + " s"
+            : Strings::tr ("Click to seek   ·   [  ] Loop   ·   Alt-drag grid");
+        waveformHintLabel.setText (previewReaderSource == nullptr ? Strings::tr ("Missing original. Playing stems.") : hint, juce::dontSendNotification);
     }
     else
     {
-        waveformMetaLabel.setText ("Original track preview", juce::dontSendNotification);
-        waveformHintLabel.setText (Strings::tr ("Drop audio here or use Add Song to start a new split."), juce::dontSendNotification);
+        waveformMetaLabel.setText (Strings::tr ("Choose a song"), juce::dontSendNotification);
+        waveformHintLabel.setText ("WAV   MP3   FLAC   M4A", juce::dontSendNotification);
     }
 
     transportTimeLabel.setText (
-        formatElapsedLabel (displayPositionSeconds).upToFirstOccurrenceOf (" elapsed", false, false)
+        formatElapsedLabel (displayPositionSeconds)
             + " / "
-            + formatElapsedLabel (lengthSeconds).upToFirstOccurrenceOf (" elapsed", false, false),
+            + formatElapsedLabel (lengthSeconds),
         juce::dontSendNotification
     );
-    masterTimelineSeconds = timelinePositionSeconds;
+    masterTimelineSeconds = displayPositionSeconds;
 
-    if (! input.existsAsFile())
-        transportStatusLabel.setText ("Transport idle", juce::dontSendNotification);
-    else if (previewStretchBusy)
-        transportStatusLabel.setText (
-            Strings::tr ("Preparing pitch-preserved preview: ")
-                + juce::String (juce::roundToInt (requestedPlaybackRate * 100.0)) + "%",
-            juce::dontSendNotification
-        );
+    if (lengthSeconds <= 0.0)
+        transportStatusLabel.setText (Strings::tr ("Transport idle"), juce::dontSendNotification);
+    else if (countInPending)
+        transportStatusLabel.setText (Strings::tr ("Count-in..."), juce::dontSendNotification);
     else if (previewRunning)
         transportStatusLabel.setText (
             shouldMonitorStems()
@@ -2660,6 +2378,7 @@ void GuitarStemSplitAudioProcessorEditor::refreshPreviewState()
             juce::dontSendNotification
         );
 
+    refreshPracticeButtons();
     refreshTransportButtons();
     refreshSpeedButtons();
     refreshTransposeBox();
@@ -2673,7 +2392,6 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
 
     if (transportButtonsInitialized
         && loaded == lastTransportLoaded
-        && previewStretchBusy == lastTransportBusy
         && loopAvailable == lastTransportLoopAvailable
         && loopEnabled == lastTransportLoopEnabled
         && previewPlaybackActive == lastTransportPlaying)
@@ -2681,12 +2399,11 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
 
     transportButtonsInitialized = true;
     lastTransportLoaded = loaded;
-    lastTransportBusy = previewStretchBusy;
     lastTransportLoopAvailable = loopAvailable;
     lastTransportLoopEnabled = loopEnabled;
     lastTransportPlaying = previewPlaybackActive;
 
-    previewPlayButton.setEnabled (loaded && ! previewStretchBusy);
+    previewPlayButton.setEnabled (loaded);
     previewStopButton.setEnabled (loaded);
     previewLoopButton.setEnabled (loopAvailable);
     previewReturnButton.setEnabled (loaded);
@@ -2696,20 +2413,18 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransportButtons()
 
 void GuitarStemSplitAudioProcessorEditor::refreshSpeedButtons()
 {
-    const auto displayRate = previewStretchBusy ? requestedPlaybackRate : selectedPlaybackRate;
-    if (std::abs (lastStyledSpeedRate - displayRate) < 0.001 && lastSpeedBusy == previewStretchBusy)
+    const auto displayRate = selectedPlaybackRate;
+    if (std::abs (lastStyledSpeedRate - displayRate) < 0.001)
         return;
 
     lastStyledSpeedRate = displayRate;
-    lastSpeedBusy = previewStretchBusy;
 
-    const auto applyStyle = [this, displayRate] (juce::TextButton& button, double rate)
+    const auto applyStyle = [displayRate] (juce::TextButton& button, double rate)
     {
         const auto active = std::abs (displayRate - rate) < 0.001;
         styleButton (button,
                      active ? Theme::panelRaised().interpolatedWith (Theme::accent(), 0.08f) : Theme::panel(),
                      active ? Theme::text() : Theme::textMuted());
-        button.setEnabled (! previewStretchBusy);
     };
 
     applyStyle (speed35Button, 0.35);
@@ -2724,9 +2439,6 @@ void GuitarStemSplitAudioProcessorEditor::refreshTransposeBox()
     const auto expectedId = selectedTransposeSemiTones + 13;
     if (transposeBox.getSelectedId() != expectedId)
         transposeBox.setSelectedId (expectedId, juce::dontSendNotification);
-    transposeBox.setEnabled (! previewStretchBusy);
-    transposeLabel.setColour (juce::Label::textColourId,
-                              previewStretchBusy ? Theme::textMuted().withAlpha (0.5f) : Theme::textMuted());
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshMetronomeControls()
@@ -2959,6 +2671,7 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
                 pythonPathEntries.add (sitePackages.getFullPathName());
 
             cmd.add ("/usr/bin/env");
+            cmd.add ("PYTHONDONTWRITEBYTECODE=1");
             cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
             cmd.add (pythonExecutable.getFullPathName());
             cmd.add ("-m");
@@ -3008,8 +2721,8 @@ void GuitarStemSplitAudioProcessorEditor::startUrlImport (const juce::StringArra
             if (! process.start (cmd, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
                 continue;
 
-            process.waitForProcessToFinish (-1);
             const auto output = process.readAllProcessOutput();
+            process.waitForProcessToFinish (-1);
             if (process.getExitCode() != 0)
             {
                 // Expansion failed; let the direct importer try the raw URL.
@@ -3152,6 +2865,7 @@ void GuitarStemSplitAudioProcessorEditor::runUrlImportDownloads (const juce::Str
                 pythonPathEntries.add (sitePackages.getFullPathName());
 
             cmd.add ("/usr/bin/env");
+            cmd.add ("PYTHONDONTWRITEBYTECODE=1");
             cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
             cmd.add (pythonExecutable.getFullPathName());
             cmd.add ("-m");
@@ -3193,8 +2907,8 @@ void GuitarStemSplitAudioProcessorEditor::runUrlImportDownloads (const juce::Str
                 return {};
             }
 
-            process.waitForProcessToFinish (-1);
             const auto output = process.readAllProcessOutput();
+            process.waitForProcessToFinish (-1);
             if (process.getExitCode() != 0)
             {
                 auto lastLine = extractLastErrorLine (output, "Import failed:");
@@ -3283,9 +2997,14 @@ void GuitarStemSplitAudioProcessorEditor::finishUrlImport (const juce::StringArr
     if (! failures.isEmpty())
         summary << Strings::tr (", failed: ") << failures.size();
     summary << (downloaded.size() > 1 ? Strings::tr (". Starting with: ") : ": ") << first.getFileName();
+    refreshDownloads();
+    resized();
+    if (! cancelled && ! cachedStatus.running)
+    {
+        importAudioFile (first);
+        showSplitConfigurationDialog();
+    }
     statusLabel.setText (summary, juce::dontSendNotification);
-    audioProcessor.setSelectedInputFile (first);
-    showSplitConfigurationDialog();
 }
 
 void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String& query,
@@ -3299,7 +3018,7 @@ void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String&
     const auto pythonExecutable = runtime.pythonExecutable;
 
     std::thread ([query, source, pythonRoot, sitePackages, pythonExecutable,
-                  onResults = std::move (onResults), onError = std::move (onError)]() mutable
+                  onResults, onError]() mutable
     {
         juce::StringArray cmd;
         juce::StringArray pythonPathEntries;
@@ -3308,6 +3027,7 @@ void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String&
             pythonPathEntries.add (sitePackages.getFullPathName());
 
         cmd.add ("/usr/bin/env");
+        cmd.add ("PYTHONDONTWRITEBYTECODE=1");
         cmd.add ("PYTHONPATH=" + pythonPathEntries.joinIntoString (":"));
         cmd.add (pythonExecutable.getFullPathName());
         cmd.add ("-m");
@@ -3330,8 +3050,8 @@ void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String&
             return;
         }
 
-        process.waitForProcessToFinish (-1);
         const auto output = process.readAllProcessOutput();
+        process.waitForProcessToFinish (-1);
         if (process.getExitCode() != 0)
         {
             auto lastLine = output.trim();
@@ -3363,70 +3083,36 @@ void GuitarStemSplitAudioProcessorEditor::searchTracksAsync (const juce::String&
 void GuitarStemSplitAudioProcessorEditor::startPreviewPlayback()
 {
     const auto lengthSeconds = getCurrentPreviewLengthSeconds();
-    const auto startPosition = loopEnabled && loopEndSeconds > loopStartSeconds
+    if (lengthSeconds <= 0.0)
+        return;
+
+    const auto position = practicePlayback.getPosition();
+    const auto startPosition = loopEnabled && (position < loopStartSeconds || position >= loopEndSeconds)
                                  ? loopStartSeconds
-                                 : shouldRestartPreviewFromBeginning (masterTimelineSeconds, lengthSeconds)
-                                     ? 0.0
-                                     : masterTimelineSeconds;
-    setAllPreviewPositions (startPosition);
+                                 : shouldRestartPreviewFromBeginning (position, lengthSeconds) ? 0.0 : position;
 
-    realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
+    if (realtimeStretchSource.getInputSource() != getDesiredPreviewAudioSource())
+        realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     attachPreviewAudioCallbackIfNeeded();
-    if (shouldMonitorStems())
-        startStemMonitoring();
-    else
-        previewTransport.start();
-
     previewPlaybackActive = true;
-    masterTimelineSeconds = startPosition;
-    masterTimelineAnchorSeconds = startPosition;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-
-    if (metronomeEnabled && activeMetronomeBpm > 0.0)
-    {
-        metronomeSource.setTempo (activeMetronomeBpm);
-        metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
-        metronomeSource.setBeatGroupPattern (activeBeatGroups);
-        metronomeSource.reset (startPosition);
-        metronomeSource.start();
-    }
-    else
-    {
-        metronomeSource.stop();
-    }
-
-    refreshTransportButtons();
+    syncMetronomeToPlaybackState();
+    const auto count = countInEnabled && activeMetronomeBpm > 0.0
+                         ? metronomeSource.getTotalPatternBeats() * 60.0 / activeMetronomeBpm : 0.0;
+    practicePlayback.setLoop (loopStartSeconds, loopEnabled ? loopEndSeconds : 0.0);
+    practicePlayback.setRate (selectedPlaybackRate);
+    setAllPreviewPositions (startPosition);
+    practicePlayback.start (lengthSeconds, count);
     refreshPreviewState();
 }
 
-void GuitarStemSplitAudioProcessorEditor::beginCountIn()
+void GuitarStemSplitAudioProcessorEditor::markLoopPoint (bool isStart)
 {
-    countInPending = true;
-    metronomeSource.setTempo (activeMetronomeBpm);
-    metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
-    metronomeSource.setBeatGroupPattern (activeBeatGroups);
-    metronomeSource.reset (juce::jmax (0.0, activeBeatOffsetSeconds - 0.001));
-    metronomeSource.start();
-    // One full pattern cycle (a bar of the grouped meter) before playback.
-    const auto countInBeats = (double) juce::jmax (1, metronomeSource.getTotalPatternBeats());
-    countInEndAtMs = (juce::uint32) juce::roundToInt (
-        juce::Time::getMillisecondCounterHiRes() + countInBeats * 60.0 / activeMetronomeBpm * 1000.0);
-    transportStatusLabel.setText (Strings::tr ("Count-in..."), juce::dontSendNotification);
-    refreshTransportButtons();
-    refreshPreviewState();
-}
-
-void GuitarStemSplitAudioProcessorEditor::finishCountInAndPlay()
-{
-    countInPending = false;
-    startPreviewPlayback();
+    originalWaveformView.setPlayheadSeconds (practicePlayback.getPosition(), getCurrentPreviewLengthSeconds());
+    originalWaveformView.markLoopPoint (isStart, juce::ModifierKeys::getCurrentModifiers().isShiftDown());
 }
 
 void GuitarStemSplitAudioProcessorEditor::syncMetronomeToPlaybackState()
 {
-    if (countInPending)
-        return;
-
     const auto shouldClick = previewPlaybackActive && metronomeEnabled && activeMetronomeBpm > 0.0;
     if (shouldClick)
     {
@@ -3442,272 +3128,247 @@ void GuitarStemSplitAudioProcessorEditor::syncMetronomeToPlaybackState()
     }
 }
 
-juce::String GuitarStemSplitAudioProcessorEditor::runWorkspaceStateCommand (const juce::StringArray& args,
-                                                                            juce::String& stdOut,
-                                                                            juce::String& stdErr)
+juce::var GuitarStemSplitAudioProcessorEditor::buildWorkspaceSnapshot()
 {
-    juce::StringArray moduleArgs;
-    moduleArgs.add ("workspace-state");
-    moduleArgs.addArray (args);
-    const auto error = runPythonModuleCommand (moduleArgs, stdOut, stdErr);
-    return error.replace ("python helper", "workspace-state");
+    juce::DynamicObject::Ptr state = new juce::DynamicObject();
+    juce::Array<juce::var> soloed, muted, loop;
+    auto* volumes = new juce::DynamicObject();
+    for (const auto& stem : stemTrackStates)
+    {
+        const auto name = stem.stemName.toLowerCase();
+        if (stem.soloed)
+            soloed.add (name);
+        if (stem.muted)
+            muted.add (name);
+        volumes->setProperty (name, stem.volume);
+    }
+    if (loopEndSeconds > loopStartSeconds)
+    {
+        loop.add (loopStartSeconds);
+        loop.add (loopEndSeconds);
+    }
+    // Every known field is present, including cleared values. Older versions
+    // merged partial snapshots, so missing keys could revive stale settings.
+    state->setProperty ("soloed", soloed);
+    state->setProperty ("muted", muted);
+    state->setProperty ("volumes", juce::var (volumes));
+    state->setProperty ("monitor_mode", monitorMode == MonitorMode::original ? "original"
+                                       : monitorMode == MonitorMode::guitar ? "guitar"
+                                       : monitorMode == MonitorMode::backing ? "backing" : "custom");
+    state->setProperty ("guitar_details", useGuitarDetails);
+    state->setProperty ("loop", loop);
+    state->setProperty ("loop_enabled", loopEnabled);
+    state->setProperty ("speed", selectedPlaybackRate);
+    state->setProperty ("key", selectedTransposeSemiTones);
+    state->setProperty ("click_volume", activeClickVolume);
+    state->setProperty ("bpm", activeMetronomeBpm);
+    state->setProperty ("beat_offset_seconds", activeBeatOffsetSeconds);
+    state->setProperty ("beat_pattern", formatBeatGroupPattern (activeBeatGroups));
+    state->setProperty ("metronome", metronomeEnabled);
+    state->setProperty ("count_in", countInEnabled);
+    workspaceRevision = juce::jmax (workspaceRevision + 1, juce::Time::getCurrentTime().toMilliseconds());
+    state->setProperty ("revision", workspaceRevision);
+
+    return juce::var (state.get());
 }
 
 bool GuitarStemSplitAudioProcessorEditor::saveWorkspaceStateNow (bool synchronous)
 {
-    if (! activeTrackMetadata.has_value())
-        return false;
+    if (synchronous)
+    {
+        // Let the single writer drain before the editor and its pool go away.
+        while (workspaceWriter.getNumJobs() > 0)
+            juce::Thread::sleep (2);
+        for (const auto& [key, save] : workspaceCache)
+            if (save->failed.load())
+                save->failed = ! TrackDatabase::saveWorkspace (trackDatabase.getHistorySourceFile(), key, save->snapshot);
+    }
 
-    const auto& track = *activeTrackMetadata;
-    const auto entryKey = track.inputMd5.isNotEmpty() ? track.inputMd5 : track.id;
+    if (! workspaceDirty || ! activeTrackMetadata || ! activeTrackMetadata->success)
+        return false;
+    const auto entryKey = activeTrackMetadata->workspaceKey();
     if (entryKey.isEmpty())
         return false;
 
-    juce::DynamicObject::Ptr state = new juce::DynamicObject();
-    juce::Array<juce::var> soloed;
-    juce::Array<juce::var> muted;
-    for (const auto& stemState : stemTrackStates)
-    {
-        if (stemState.soloed)
-            soloed.add (juce::var (stemState.stemName.toLowerCase()));
-        if (stemState.muted)
-            muted.add (juce::var (stemState.stemName.toLowerCase()));
-    }
-    state->setProperty ("soloed", soloed);
-    state->setProperty ("muted", muted);
-    if (loopEnabled && loopEndSeconds > loopStartSeconds)
-    {
-        juce::Array<juce::var> loop;
-        loop.add (juce::var (loopStartSeconds));
-        loop.add (juce::var (loopEndSeconds));
-        state->setProperty ("loop", loop);
-    }
-    state->setProperty ("speed", juce::var (selectedPlaybackRate));
-    state->setProperty ("key", juce::var (selectedTransposeSemiTones));
-    auto* volumes = new juce::DynamicObject();
-    auto anyVolume = false;
-    for (const auto& stemState : stemTrackStates)
-    {
-        if (std::abs (stemState.volume - 1.0) > 0.001)
-        {
-            volumes->setProperty (stemState.stemName.toLowerCase(), juce::var (stemState.volume));
-            anyVolume = true;
-        }
-    }
-    if (anyVolume)
-        state->setProperty ("volumes", juce::var (volumes));
-    if (std::abs (activeClickVolume - 1.0) > 0.001)
-        state->setProperty ("click_volume", juce::var (activeClickVolume));
-    if (activeMetronomeBpm > 0.0)
-        state->setProperty ("bpm", juce::var (activeMetronomeBpm));
-    if (activeBeatOffsetSeconds != 0.0)
-        state->setProperty ("beat_offset_seconds", juce::var (activeBeatOffsetSeconds));
-    const auto beatPattern = formatBeatGroupPattern (activeBeatGroups);
-    if (beatPattern != "4")
-        state->setProperty ("beat_pattern", juce::var (beatPattern));
-
-    const auto stateJson = juce::JSON::toString (juce::var (state.get()), false);
-    workspaceDirty = false;
+    const auto save = std::make_shared<WorkspaceSave>();
+    save->snapshot = buildWorkspaceSnapshot();
+    workspaceCache[entryKey] = save;
     lastWorkspaceSaveAtMs = juce::Time::getMillisecondCounter();
-
+    workspaceDirty = false;
+    const auto file = trackDatabase.getHistorySourceFile();
     if (synchronous)
     {
-        // Let any in-flight async save finish first so its older snapshot
-        // cannot land in history.json after this one.
-        const auto waitDeadlineMs = juce::Time::getMillisecondCounter() + 3000u;
-        while (activeWorkspaceSaves.load() > 0 && juce::Time::getMillisecondCounter() < waitDeadlineMs)
-            juce::Thread::sleep (10);
-
-        const auto stateFile = getApplicationSupportStateDirectory().getChildFile ("workspace-state.json");
-        stateFile.getParentDirectory().createDirectory();
-        stateFile.replaceWithText (stateJson);
-
-        juce::String stdOut, stdErr;
-        runWorkspaceStateCommand ({ "save", "--entry", entryKey, "--state-file", stateFile.getFullPathName() },
-                                  stdOut, stdErr);
-        return stdErr.isEmpty();
+        save->failed = workspaceDirty = ! TrackDatabase::saveWorkspace (file, entryKey, save->snapshot);
+        return ! workspaceDirty;
     }
 
-    // Fire-and-forget: the helper is fast after the lazy-import fix, but even
-    // ~100 ms must not stall the message thread. Unique file name per save so
-    // overlapping saves cannot clobber each other's state file.
-    static std::atomic<int> saveSerial { 0 };
-    const auto stateFile = getApplicationSupportStateDirectory().getChildFile (
-        "workspace-state-" + juce::String (juce::Time::getMillisecondCounter()) + "-"
-        + juce::String (saveSerial.fetch_add (1)) + ".json");
-    stateFile.getParentDirectory().createDirectory();
-    if (! stateFile.replaceWithText (stateJson))
-        return false;
-
-    const auto stateFilePath = stateFile.getFullPathName();
-    activeWorkspaceSaves.fetch_add (1);
-    std::thread ([stateFilePath, entryKey]()
+    workspaceWriter.addJob ([file, entryKey, save, safe = juce::Component::SafePointer (this)]
     {
-        juce::StringArray moduleArgs;
-        moduleArgs.add ("workspace-state");
-        moduleArgs.add ("save");
-        moduleArgs.add ("--entry");
-        moduleArgs.add (entryKey);
-        moduleArgs.add ("--state-file");
-        moduleArgs.add (stateFilePath);
-
-        juce::String stdOut, stdErr;
-        runPythonModuleCommand (moduleArgs, stdOut, stdErr);
-        juce::File (stateFilePath).deleteFile();
-        activeWorkspaceSaves.fetch_sub (1);
-    }).detach();
-
+        save->failed = ! TrackDatabase::saveWorkspace (file, entryKey, save->snapshot);
+        if (save->failed.load())
+            juce::MessageManager::callAsync ([safe, entryKey, save]
+            {
+                if (safe == nullptr || safe->workspaceCache[entryKey] != save)
+                    return;
+                if (safe->activeTrackMetadata && safe->activeTrackMetadata->workspaceKey() == entryKey)
+                {
+                    safe->workspaceDirty = true;
+                    safe->statusLabel.setText (Strings::tr ("Practice settings could not be saved."), juce::dontSendNotification);
+                }
+            });
+    });
     return true;
 }
 
 void GuitarStemSplitAudioProcessorEditor::applyWorkspaceStateForActiveTrack()
 {
-    if (! activeTrackMetadata.has_value() || stemTrackStates.empty())
+    if (! activeTrackMetadata)
         return;
 
     const auto& track = *activeTrackMetadata;
-    const auto entryKey = track.inputMd5.isNotEmpty() ? track.inputMd5 : track.id;
-    if (entryKey.isEmpty())
-        return;
-
-    juce::String stdOut, stdErr;
-    runWorkspaceStateCommand ({ "load", "--entry", entryKey }, stdOut, stdErr);
-    if (stdOut.isEmpty())
-        return;
-
-    const auto parsed = juce::JSON::parse (stdOut);
-    auto* state = parsed.getDynamicObject();
-    if (state == nullptr || state->getProperties().isEmpty())
-        return;
-
-    const auto applyNames = [this] (const juce::var& namesVar, bool solo)
-    {
-        if (! namesVar.isArray())
-            return;
-        for (const auto& nameVar : *namesVar.getArray())
+    auto snapshot = track.workspace;
+    // Reselecting a track can beat the background save and library polling.
+    if (auto cached = workspaceCache.find (track.workspaceKey()); cached != workspaceCache.end())
+        if ((juce::int64) cached->second->snapshot["revision"] >= (juce::int64) snapshot["revision"])
         {
-            const auto name = nameVar.toString().toLowerCase();
-            for (size_t index = 0; index < stemTrackStates.size(); ++index)
-            {
-                if (stemTrackStates[index].stemName.toLowerCase() != name)
-                    continue;
-                if (solo)
-                    stemTrackStates[index].soloed = true;
-                else
-                    stemTrackStates[index].muted = true;
-                if (index < stemLanes.size())
-                {
-                    if (solo)
-                        stemLanes[(int) index]->setSoloState (true);
-                    else
-                        stemLanes[(int) index]->setMuteState (true);
-                }
-                break;
-            }
+            snapshot = cached->second->snapshot;
+            workspaceDirty = cached->second->failed.load();
         }
+    auto* state = snapshot.getDynamicObject();
+    if (state == nullptr)
+        return;
+
+    const auto number = [] (const juce::var& value, double fallback)
+    {
+        return value.isInt() || value.isInt64() || value.isDouble() ? (double) value : fallback;
+    };
+    const auto includes = [] (const juce::var& list, const juce::String& name)
+    {
+        if (auto* names = list.getArray())
+            for (const auto& item : *names)
+                if (item.toString().equalsIgnoreCase (name))
+                    return true;
+        return false;
     };
 
-    applyNames (state->getProperty ("soloed"), true);
-    applyNames (state->getProperty ("muted"), false);
-
-    if (auto* volumes = state->getProperty ("volumes").getDynamicObject())
+    auto* volumes = state->getProperty ("volumes").getDynamicObject();
+    auto manual = false;
+    for (auto& stem : stemTrackStates)
     {
-        auto* volumesObject = volumes;
-        for (size_t index = 0; index < stemTrackStates.size(); ++index)
-        {
-            const auto key = stemTrackStates[index].stemName.toLowerCase();
-            const auto stored = volumesObject->getProperty (key);
-            if (stored.isDouble() || stored.isInt())
-                stemTrackStates[index].volume = juce::jlimit (0.0, 1.5, (double) stored);
-            if (index < stemLanes.size())
-                stemLanes[(int) index]->setVolume (stemTrackStates[index].volume);
-            if (stemTrackStates[index].transport != nullptr)
-                stemTrackStates[index].transport->setGain ((float) stemTrackStates[index].volume);
-        }
+        const auto name = stem.stemName.toLowerCase();
+        stem.soloed = includes (state->getProperty ("soloed"), name);
+        stem.muted = includes (state->getProperty ("muted"), name);
+        if (volumes != nullptr)
+            stem.volume = juce::jlimit (0.0, 1.5, number (volumes->getProperty (name), 1.0));
+        manual = manual || stem.soloed || stem.muted || std::abs (stem.volume - 1.0) > 0.001;
     }
-    const auto storedClickVolume = state->getProperty ("click_volume");
-    if (storedClickVolume.isDouble() || storedClickVolume.isInt())
+    useGuitarDetails = (bool) state->getProperty ("guitar_details");
+    const auto mode = state->getProperty ("monitor_mode").toString();
+    if (! stemTrackStates.empty())
     {
-        activeClickVolume = juce::jlimit (0.0, 1.5, (double) storedClickVolume);
-        clickVolumeSlider.setValue (activeClickVolume, juce::dontSendNotification);
-        metronomeSource.setClickVolume (activeClickVolume);
+        if (mode == "guitar")
+            monitorMode = MonitorMode::guitar;
+        else if (mode == "backing")
+            monitorMode = MonitorMode::backing;
+        else if (mode == "custom" || (mode.isEmpty() && manual) || previewReaderSource == nullptr)
+            monitorMode = MonitorMode::custom;
     }
 
     const auto loop = state->getProperty ("loop");
     if (loop.isArray() && loop.size() == 2)
     {
-        loopStartSeconds = (double) loop[0];
-        loopEndSeconds = (double) loop[1];
-        loopEnabled = loopEndSeconds > loopStartSeconds;
+        const auto length = getCurrentPreviewLengthSeconds();
+        loopStartSeconds = juce::jlimit (0.0, length, number (loop[0], 0.0));
+        loopEndSeconds = juce::jlimit (loopStartSeconds, length, number (loop[1], 0.0));
+        loopEnabled = loopEndSeconds - loopStartSeconds >= 0.01
+                      && (! state->hasProperty ("loop_enabled") || (bool) state->getProperty ("loop_enabled"));
+        originalWaveformView.setLoopRegion (loopStartSeconds, loopEndSeconds);
     }
-
-    const auto speed = state->getProperty ("speed");
-    if (speed.isDouble() && (double) speed >= 0.35 && (double) speed <= 1.0)
-    {
-        selectedPlaybackRate = (double) speed;
-        requestedPlaybackRate = (double) speed;
-        realtimeStretchSource.setRate (selectedPlaybackRate);
-    }
-
-    const auto keyShift = state->getProperty ("key");
-    if ((keyShift.isInt() || keyShift.isDouble()) && (int) keyShift >= -12 && (int) keyShift <= 12)
-    {
-        selectedTransposeSemiTones = (int) keyShift;
-        transposeBox.setSelectedId (selectedTransposeSemiTones + 13, juce::dontSendNotification);
-        realtimeStretchSource.setPitchSemiTones (selectedTransposeSemiTones);
-    }
-
-    const auto bpm = state->getProperty ("bpm");
-    if (bpm.isDouble() && (double) bpm >= 30.0 && (double) bpm <= 300.0)
-        activeMetronomeBpm = (double) bpm;
-    const auto beatOffset = state->getProperty ("beat_offset_seconds");
-    if (beatOffset.isDouble() && std::abs ((double) beatOffset) <= 2.0)
-        activeBeatOffsetSeconds = (double) beatOffset;
-    const auto beatPattern = state->getProperty ("beat_pattern").toString().trim();
-    if (beatPattern.isNotEmpty())
-    {
-        const auto parsedGroups = parseBeatGroupPatternText (beatPattern);
-        if (! parsedGroups.empty())
-            activeBeatGroups = parsedGroups;
-    }
+    selectedPlaybackRate = juce::jlimit (0.35, 1.0, number (state->getProperty ("speed"), 1.0));
+    selectedTransposeSemiTones = juce::roundToInt (juce::jlimit (-12.0, 12.0, number (state->getProperty ("key"), 0.0)));
+    realtimeStretchSource.setRate (selectedPlaybackRate);
+    realtimeStretchSource.setPitchSemiTones (selectedTransposeSemiTones);
+    practicePlayback.setRate (selectedPlaybackRate);
+    activeClickVolume = juce::jlimit (0.0, 1.5, number (state->getProperty ("click_volume"), 1.0));
+    clickVolumeSlider.setValue (activeClickVolume, juce::dontSendNotification);
+    metronomeSource.setClickVolume (activeClickVolume);
+    const auto bpm = number (state->getProperty ("bpm"), activeMetronomeBpm);
+    if (bpm == 0.0 || (bpm >= 30.0 && bpm <= 300.0))
+        activeMetronomeBpm = bpm;
+    activeBeatOffsetSeconds = juce::jlimit (-2.0, 2.0, number (state->getProperty ("beat_offset_seconds"), 0.0));
+    const auto groups = parseBeatGroupPatternText (state->getProperty ("beat_pattern").toString());
+    if (! groups.empty())
+        activeBeatGroups = groups;
+    metronomeEnabled = (bool) state->getProperty ("metronome");
+    countInEnabled = (bool) state->getProperty ("count_in");
     metronomeSource.setTempo (juce::jmax (30.0, activeMetronomeBpm));
     metronomeSource.setBeatOffsetSeconds (activeBeatOffsetSeconds);
     metronomeSource.setBeatGroupPattern (activeBeatGroups);
-    refreshMetronomeControls();
-    refreshTempoEditors();
-
-    refreshStemSelectionVisuals();
-    refreshSpeedButtons();
-    refreshTransposeBox();
-    refreshTransportButtons();
 }
 
 void GuitarStemSplitAudioProcessorEditor::refreshStemLanes()
 {
     if (stemsBounds.isEmpty())
         return;
-
-    const auto laneHeight = 102;
-    const auto laneGap = 8;
-    auto contentWidth = juce::jmax (stemsViewport.getMaximumVisibleWidth(), stemsBounds.getWidth()) - 16;
-    auto y = 0;
-
-    for (auto* lane : stemLanes)
+    const auto hasParent = std::any_of (stemTrackStates.begin(), stemTrackStates.end(),
+                                         [] (const auto& st) { return st.stemName == "GUITAR"; });
+    int count = 0;
+    for (int i = 0; i < stemLanes.size(); ++i)
     {
-        if (! lane->isVisible())
-            continue;
-
-        lane->setBounds (0, y, contentWidth, laneHeight);
-        y += laneHeight + laneGap;
+        const bool show = i < (int) stemTrackStates.size() && (! hasParent || detailsExpanded
+                           || ! isGuitarDetail (stemTrackStates[(size_t) i].stemName));
+        stemLanes[i]->setVisible (show);
+        if (show)
+            ++count;
     }
+    detailsButton.setButtonText (Strings::tr (detailsExpanded ? "Hide lead / rhythm" : "Show lead / rhythm"));
+    const int gap = 4;
+    const int height = juce::jlimit (56, 88, (stemsBounds.getHeight() + gap) / juce::jmax (1, count) - gap);
+    const int total = count * (height + gap) - gap;
+    int width = stemsBounds.getWidth() - (total > stemsBounds.getHeight() ? stemsViewport.getScrollBarThickness() + 3 : 0);
+    int y = 0;
+    for (auto* lane : stemLanes)
+        if (lane->isVisible())
+        {
+            lane->setBounds (0, y, width, height);
+            y += height + gap;
+        }
+    stemsViewportContent.setSize (width, juce::jmax (stemsBounds.getHeight(), total));
+    updateStemLanePlayheads();
+}
 
-    stemsViewportContent.setSize (contentWidth, juce::jmax (stemsBounds.getHeight(), y));
+void GuitarStemSplitAudioProcessorEditor::refreshPracticeButtons()
+{
+    auto has = [&] (const juce::String& name)
+    {
+        return std::any_of (stemTrackStates.begin(), stemTrackStates.end(),
+                            [&] (const auto& st) { return st.stemName == name; });
+    };
+    const bool audio = previewReaderSource != nullptr;
+    originalButton.setEnabled (audio);
+    guitarButton.setEnabled (has ("GUITAR") || has ("LEAD_GUITAR") || has ("RHYTHM_GUITAR"));
+    backingButton.setEnabled (has ("DRUMS") || has ("BASS") || has ("VOCALS"));
+    mixButton.setEnabled (! stemTrackStates.empty());
+    originalButton.setToggleState (audio && monitorMode == MonitorMode::original, juce::dontSendNotification);
+    guitarButton.setToggleState (monitorMode == MonitorMode::guitar, juce::dontSendNotification);
+    backingButton.setToggleState (monitorMode == MonitorMode::backing, juce::dontSendNotification);
+    mixButton.setToggleState (monitorMode == MonitorMode::custom, juce::dontSendNotification);
+    markAButton.setEnabled (audio || ! stemTrackStates.empty());
+    markBButton.setEnabled (audio || ! stemTrackStates.empty());
+    resetButton.setEnabled (audio || ! stemTrackStates.empty());
+    exportButton.setEnabled (! exportBusy && ! stemTrackStates.empty());
+
+    if (stemTrackStates.empty())
+        stemsHintLabel.setText (Strings::tr (cachedStatus.running ? "Separating… You can listen to the original."
+            : audio ? "No playable stems. Add this song to split it."
+            : activeTrackMetadata ? "Original file missing" : "Isolate guitar or play along with the backing track, locally."),
+            juce::dontSendNotification);
 }
 
 void GuitarStemSplitAudioProcessorEditor::updateStemLanePlayheads()
 {
-    const auto positionSeconds = previewTransport.getCurrentPosition();
-    const auto lengthSeconds = previewTransport.getLengthInSeconds();
+    const auto positionSeconds = masterTimelineSeconds;
+    const auto lengthSeconds = getCurrentPreviewLengthSeconds();
 
     for (auto* lane : stemLanes)
     {
@@ -3779,34 +3440,97 @@ std::vector<int> GuitarStemSplitAudioProcessorEditor::getGroupedStemLaneIndices 
     return indices;
 }
 
+void GuitarStemSplitAudioProcessorEditor::selectMonitorMode (MonitorMode mode)
+{
+    monitorMode = mode == MonitorMode::original && previewReaderSource == nullptr && ! stemTrackStates.empty()
+                    ? MonitorMode::custom : mode;
+    useGuitarDetails = std::none_of (stemTrackStates.begin(), stemTrackStates.end(),
+                                    [] (const auto& state) { return state.stemName == "GUITAR"; });
+    for (auto& state : stemTrackStates)
+    {
+        const bool guitar = state.stemName == "GUITAR" || isGuitarDetail (state.stemName);
+        state.soloed = mode == MonitorMode::guitar && guitar;
+        state.muted = mode == MonitorMode::backing && guitar;
+    }
+    updateStemMixControls();
+    rebuildStemMonitorInputs();
+    workspaceDirty = true;
+    refreshPreviewState();
+}
+
+bool GuitarStemSplitAudioProcessorEditor::activateStemMix (int laneIndex)
+{
+    auto changed = monitorMode != MonitorMode::custom;
+    monitorMode = MonitorMode::custom;
+    const auto& name = stemTrackStates[(size_t) laneIndex].stemName;
+    if (name == "GUITAR" || isGuitarDetail (name))
+    {
+        changed = changed || useGuitarDetails != isGuitarDetail (name);
+        useGuitarDetails = isGuitarDetail (name);
+    }
+    return changed;
+}
+
+void GuitarStemSplitAudioProcessorEditor::updateStemMixControls()
+{
+    const auto hasParent = std::any_of (stemTrackStates.begin(), stemTrackStates.end(),
+                                        [] (const auto& state) { return state.stemName == "GUITAR"; });
+    const auto hasDetails = std::any_of (stemTrackStates.begin(), stemTrackStates.end(),
+                                         [] (const auto& state) { return isGuitarDetail (state.stemName); });
+    useGuitarDetails = hasDetails && (useGuitarDetails || ! hasParent);
+    for (size_t i = 0; i < stemTrackStates.size(); ++i)
+    {
+        auto& state = stemTrackStates[i];
+        // Never sum the parent guitar with its lead/rhythm decomposition.
+        if ((state.stemName == "GUITAR" && useGuitarDetails)
+            || (isGuitarDetail (state.stemName) && ! useGuitarDetails))
+            state.soloed = state.muted = false;
+        if (state.soloed)
+            state.muted = false;
+        if (auto* lane = stemLanes[(int) i])
+        {
+            lane->setSoloState (state.soloed);
+            lane->setMuteState (state.muted);
+            lane->setVolume (state.volume);
+        }
+        if (state.transport != nullptr)
+        {
+            const juce::ScopedLock sl (practicePlayback.getLock());
+            state.transport->setGain ((float) state.volume);
+        }
+    }
+}
+
 void GuitarStemSplitAudioProcessorEditor::applyGroupedStemSoloState (int triggerLaneIndex, bool shouldSolo)
 {
-    const auto indices = getGroupedStemLaneIndices (triggerLaneIndex);
-
-    for (const auto index : indices)
+    activateStemMix (triggerLaneIndex);
+    for (const auto index : getGroupedStemLaneIndices (triggerLaneIndex))
     {
-        stemTrackStates[(size_t) index].soloed = shouldSolo;
-        if (auto* lane = stemLanes[index])
-            lane->setSoloState (shouldSolo);
+        auto& state = stemTrackStates[(size_t) index];
+        state.soloed = shouldSolo;
+        if (shouldSolo)
+            state.muted = false;
     }
-
+    updateStemMixControls();
     rebuildStemMonitorInputs();
-    syncMonitoringSourceToTrackState();
+    workspaceDirty = true;
+    refreshPreviewState();
 }
 
 void GuitarStemSplitAudioProcessorEditor::applyGroupedStemMuteState (int triggerLaneIndex, bool shouldMute)
 {
-    const auto indices = getGroupedStemLaneIndices (triggerLaneIndex);
-
-    for (const auto index : indices)
+    activateStemMix (triggerLaneIndex);
+    for (const auto index : getGroupedStemLaneIndices (triggerLaneIndex))
     {
-        stemTrackStates[(size_t) index].muted = shouldMute;
-        if (auto* lane = stemLanes[index])
-            lane->setMuteState (shouldMute);
+        auto& state = stemTrackStates[(size_t) index];
+        state.muted = shouldMute;
+        if (shouldMute)
+            state.soloed = false;
     }
-
+    updateStemMixControls();
     rebuildStemMonitorInputs();
-    syncMonitoringSourceToTrackState();
+    workspaceDirty = true;
+    refreshPreviewState();
 }
 
 void GuitarStemSplitAudioProcessorEditor::beginGroupedStemDrag (int triggerLaneIndex)
@@ -3847,17 +3571,22 @@ void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce:
     if (object == nullptr)
         return;
 
-    auto stemsVar = object->getProperty ("stems");
-    auto* stemsObject = stemsVar.getDynamicObject();
-    if (stemsObject == nullptr)
-        return;
+    juce::StringPairArray paths;
+    for (const auto* section : { "stems", "guitar_detail" })
+        if (auto* data = object->getProperty (section).getDynamicObject())
+            for (const auto& prop : data->getProperties())
+                paths.set (prop.name.toString().toLowerCase(), prop.value.toString());
 
     loadedManifestFile = manifestFile;
     loadedManifestModified = modified;
+    detachPreviewAudioCallbackIfNeeded();
+    practicePlayback.stop();
+    stemsMixer.removeAllInputs();
     stemTrackStates.clear();
     selectedStemLaneIndices.clear();
     stemSelectionAnchorIndex = -1;
-    stemsMixer.removeAllInputs();
+    detailsExpanded = ! paths.containsKey ("guitar");
+    stemsViewport.setViewPosition (0, 0);
 
     int laneIndex = 0;
     for (auto* lane : stemLanes)
@@ -3866,17 +3595,21 @@ void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce:
         lane->clearStem();
     }
 
-    for (const auto& property : stemsObject->getProperties())
+    juce::StringArray ordered { "guitar", "lead_guitar", "rhythm_guitar", "vocals", "drums", "bass", "piano", "other" };
+    for (const auto& key : paths.getAllKeys())
+        ordered.addIfNotAlreadyThere (key);
+    for (const auto& key : ordered)
     {
         if (laneIndex >= stemLanes.size())
             break;
-
-        const juce::File stemFile (property.value.toString());
+        if (paths[key].isEmpty())
+            continue;
+        const auto stemFile = manifestFile.getSiblingFile (paths[key]);
         if (! stemFile.existsAsFile())
             continue;
 
         StemTrackState state;
-        state.stemName = property.name.toString().toUpperCase();
+        state.stemName = key.toUpperCase();
         state.file = stemFile;
         std::unique_ptr<juce::AudioFormatReader> reader (previewFormatManager.createReaderFor (stemFile));
         if (reader == nullptr)
@@ -3908,6 +3641,7 @@ void GuitarStemSplitAudioProcessorEditor::loadStemLanesFromManifest (const juce:
     refreshStemLanes();
     refreshStemSelectionVisuals();
     rebuildStemMonitorInputs();
+    resized();
 }
 
 void GuitarStemSplitAudioProcessorEditor::importAudioFile (const juce::File& file)
@@ -3915,33 +3649,13 @@ void GuitarStemSplitAudioProcessorEditor::importAudioFile (const juce::File& fil
     if (! file.existsAsFile())
         return;
 
-    previewTransport.stop();
-    stopStemMonitoring();
-    detachPreviewAudioCallbackIfNeeded();
-    previewPlaybackActive = false;
-    masterTimelineSeconds = 0.0;
-    masterTimelineAnchorSeconds = 0.0;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-
+    clearTrackPreview();
+    trackListBox.deselectAllRows();
     audioProcessor.setSelectedInputFile (file);
     lastPreviewFile = file;
     originalWaveformView.setFile (file);
     loadStandalonePreviewFile (file);
-    loopEnabled = false;
-    loopStartSeconds = 0.0;
-    loopEndSeconds = 0.0;
-    loadedManifestFile = juce::File();
-    loadedManifestModified = juce::Time();
-    selectedStemLaneIndices.clear();
-    stemSelectionAnchorIndex = -1;
-    for (auto* lane : stemLanes)
-    {
-        lane->setVisible (false);
-        lane->clearStem();
-    }
-    stemTrackStates.clear();
-    refreshStemSelectionVisuals();
-    stemsHintLabel.setText ("Separated stems will appear here after a successful run.", juce::dontSendNotification);
+    resized();
     statusLabel.setText (Strings::tr ("Source ready. Original waveform prepared for preview and seeking."), juce::dontSendNotification);
     realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
     refreshPreviewState();
@@ -3957,7 +3671,7 @@ bool GuitarStemSplitAudioProcessorEditor::loadStandalonePreviewFile (const juce:
     }
 
     auto newReaderSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
-    previewTransport.stop();
+    practicePlayback.stop();
     detachPreviewAudioCallbackIfNeeded();
     previewTransport.setSource (nullptr);
     previewReaderSource.reset();
@@ -3972,35 +3686,9 @@ bool GuitarStemSplitAudioProcessorEditor::loadStandalonePreviewFile (const juce:
     return true;
 }
 
-bool GuitarStemSplitAudioProcessorEditor::configureStemPlaybackFile (StemTrackState& state, const juce::File& file)
-{
-    std::unique_ptr<juce::AudioFormatReader> reader (previewFormatManager.createReaderFor (file));
-    if (reader == nullptr)
-        return false;
-
-    auto newReaderSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
-    auto newTransport = std::make_unique<juce::AudioTransportSource>();
-    newTransport->setGain ((float) state.volume);
-    newTransport->setSource (newReaderSource.get(), previewReadAheadSamples, &previewReadThread,
-                             newReaderSource->getAudioFormatReader()->sampleRate);
-    newTransport->setPosition (0.0);
-
-    if (state.transport != nullptr)
-    {
-        state.transport->stop();
-        state.transport->setSource (nullptr);
-    }
-    state.readerSource.reset();
-
-    state.playbackFile = file;
-    state.readerSource = std::move (newReaderSource);
-    state.transport = std::move (newTransport);
-    return true;
-}
-
 void GuitarStemSplitAudioProcessorEditor::clearStandalonePreviewFile()
 {
-    previewTransport.stop();
+    practicePlayback.stop();
     detachPreviewAudioCallbackIfNeeded();
     previewTransport.setSource (nullptr);
     previewReaderSource.reset();
@@ -4029,42 +3717,6 @@ void GuitarStemSplitAudioProcessorEditor::applyStandalonePreviewGain()
     previewPlayer.setGain (gain);
 }
 
-std::vector<size_t> GuitarStemSplitAudioProcessorEditor::collectPitchPreservedStemIndicesForCurrentMonitorSelection() const
-{
-    std::vector<size_t> indices;
-    if (! shouldMonitorStems())
-        return indices;
-
-    bool anySolo = false;
-    for (const auto& state : stemTrackStates)
-        anySolo = anySolo || state.soloed;
-
-    for (size_t index = 0; index < stemTrackStates.size(); ++index)
-        if (shouldIncludeStemInMonitor (stemTrackStates[index], anySolo))
-            indices.push_back (index);
-
-    return indices;
-}
-
-bool GuitarStemSplitAudioProcessorEditor::currentMonitorSelectionNeedsPitchPreservedStems (double rate) const
-{
-    if ((rate >= 0.999 || rate <= 0.0) && selectedTransposeSemiTones == 0)
-        return false;
-
-    for (const auto index : collectPitchPreservedStemIndicesForCurrentMonitorSelection())
-    {
-        if (index >= stemTrackStates.size())
-            continue;
-
-        const auto& state = stemTrackStates[index];
-        const auto expectedFile = buildPitchPreservedCacheFile (state.file, rate, selectedTransposeSemiTones);
-        if (! expectedFile.existsAsFile() || state.playbackFile != expectedFile)
-            return true;
-    }
-
-    return false;
-}
-
 juce::AudioSource* GuitarStemSplitAudioProcessorEditor::getDesiredPreviewAudioSource()
 {
     return shouldMonitorStems()
@@ -4074,354 +3726,127 @@ juce::AudioSource* GuitarStemSplitAudioProcessorEditor::getDesiredPreviewAudioSo
 
 void GuitarStemSplitAudioProcessorEditor::requestPitchPreservedPreviewRate (double rate)
 {
-    const auto clampedRate = juce::jlimit (0.35, 1.0, rate);
     workspaceDirty = true;
-    const auto semiTones = selectedTransposeSemiTones;
-    const auto currentPosition = getSynchronizedTimelinePositionSeconds();
-
-    if (! realtimeStretchSource.isAvailable())
+    selectedPlaybackRate = juce::jlimit (0.35, 1.0, rate);
+    // SoundTouch is prepared when the device attaches. Setting these values
+    // before the first play must not render a second, pre-stretched file.
     {
-        const auto resumePlayback = previewPlaybackActive;
-        const auto sourceFile = audioProcessor.getSelectedInputFile();
-        const auto requiredStemIndices = collectPitchPreservedStemIndicesForCurrentMonitorSelection();
-
-        std::vector<juce::File> stemSourceFiles;
-        std::vector<juce::File> stemPlaybackFiles;
-        stemSourceFiles.reserve (stemTrackStates.size());
-        stemPlaybackFiles.reserve (stemTrackStates.size());
-
-        for (const auto& state : stemTrackStates)
-        {
-            stemSourceFiles.push_back (state.file);
-            stemPlaybackFiles.push_back (state.playbackFile.existsAsFile() ? state.playbackFile : state.file);
-        }
-
-        previewStretchBusy = true;
-        requestedPlaybackRate = clampedRate;
-        refreshSpeedButtons();
-        refreshTransposeBox();
-        refreshTransportButtons();
-
-        if (clampedRate >= 0.999 && clampedRate <= 1.001 && semiTones == 0)
-        {
-            for (size_t index = 0; index < stemPlaybackFiles.size(); ++index)
-                stemPlaybackFiles[index] = stemSourceFiles[index];
-
-            applyPitchPreservedPreviewRate (1.0, sourceFile, stemPlaybackFiles, currentPosition, resumePlayback);
-            return;
-        }
-
-        const auto runtime = resolvePreviewStretchRuntime();
-        const juce::Component::SafePointer<GuitarStemSplitAudioProcessorEditor> safeThis (this);
-
-        std::thread ([safeThis, clampedRate, semiTones, runtime, sourceFile, stemSourceFiles, stemPlaybackFiles, requiredStemIndices, currentPosition, resumePlayback]() mutable
-        {
-            juce::File previewPlaybackFile = sourceFile;
-            juce::String errorText;
-
-            if (sourceFile.existsAsFile())
-                if (! ensurePitchPreservedCache (runtime, sourceFile, clampedRate, semiTones, previewPlaybackFile, errorText))
-                {
-                    juce::MessageManager::callAsync ([safeThis, errorText]()
-                    {
-                        if (safeThis == nullptr)
-                            return;
-                        safeThis->previewStretchBusy = false;
-                        safeThis->requestedPlaybackRate = safeThis->selectedPlaybackRate;
-                        safeThis->transportStatusLabel.setText (Strings::tr ("Stretch render failed: ") + errorText, juce::dontSendNotification);
-                        safeThis->refreshTransportButtons();
-                        safeThis->refreshSpeedButtons();
-                        safeThis->refreshTransposeBox();
-                    });
-                    return;
-                }
-
-            for (const auto index : requiredStemIndices)
-                if (index < stemSourceFiles.size())
-                {
-                    juce::File outputFile;
-                    if (! ensurePitchPreservedCache (runtime, stemSourceFiles[index], clampedRate, semiTones, outputFile, errorText))
-                    {
-                        juce::MessageManager::callAsync ([safeThis, errorText]()
-                        {
-                            if (safeThis == nullptr)
-                                return;
-                            safeThis->previewStretchBusy = false;
-                            safeThis->requestedPlaybackRate = safeThis->selectedPlaybackRate;
-                            safeThis->transportStatusLabel.setText (Strings::tr ("Stretch render failed: ") + errorText, juce::dontSendNotification);
-                            safeThis->refreshTransportButtons();
-                            safeThis->refreshSpeedButtons();
-                            safeThis->refreshTransposeBox();
-                        });
-                        return;
-                    }
-
-                    stemPlaybackFiles[index] = outputFile;
-                }
-
-            juce::MessageManager::callAsync (
-                [safeThis, clampedRate, previewPlaybackFile, renderedStemPlaybackFiles = std::move (stemPlaybackFiles), currentPosition, resumePlayback]() mutable
-                {
-                    if (safeThis == nullptr)
-                        return;
-
-                    safeThis->applyPitchPreservedPreviewRate (clampedRate,
-                                                              previewPlaybackFile,
-                                                              std::move (renderedStemPlaybackFiles),
-                                                              currentPosition,
-                                                              resumePlayback);
-                });
-        }).detach();
-        return;
+        const juce::ScopedLock sl (practicePlayback.getLock());
+        realtimeStretchSource.setRate (selectedPlaybackRate);
+        realtimeStretchSource.setPitchSemiTones (selectedTransposeSemiTones);
+        practicePlayback.setRate (selectedPlaybackRate);
+        setAllPreviewPositions (practicePlayback.getPosition());
     }
-
-    previewStretchBusy = false;
-    selectedPlaybackRate = clampedRate;
-    requestedPlaybackRate = clampedRate;
-
-    realtimeStretchSource.setRate (clampedRate);
-    realtimeStretchSource.setPitchSemiTones (semiTones);
-    realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
-    setAllPreviewPositions (currentPosition);
-    masterTimelineSeconds = currentPosition;
-    masterTimelineAnchorSeconds = currentPosition;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-    refreshSpeedButtons();
-    refreshTransposeBox();
-    refreshTransportButtons();
-    refreshPreviewState();
-}
-
-void GuitarStemSplitAudioProcessorEditor::applyPitchPreservedPreviewRate (double rate,
-                                                                          juce::File previewPlaybackFile,
-                                                                          std::vector<juce::File> stemPlaybackFiles,
-                                                                          double timelinePositionSeconds,
-                                                                          bool resumePlayback)
-{
-    previewTransport.stop();
-    stopStemMonitoring();
-    detachPreviewAudioCallbackIfNeeded();
-    stemsMixer.removeAllInputs();
-    previewPlaybackActive = false;
-
-    selectedPlaybackRate = rate;
-    requestedPlaybackRate = rate;
-    previewStretchBusy = false;
-
-    if (previewPlaybackFile.existsAsFile())
-        loadStandalonePreviewFile (previewPlaybackFile);
-
-    for (size_t index = 0; index < stemTrackStates.size() && index < stemPlaybackFiles.size(); ++index)
-        if (! stemPlaybackFiles[index].existsAsFile() || ! configureStemPlaybackFile (stemTrackStates[index], stemPlaybackFiles[index]))
-            return;
-
-    rebuildStemMonitorInputs();
-    setAllPreviewPositions (timelinePositionSeconds);
-    masterTimelineSeconds = timelinePositionSeconds;
-    masterTimelineAnchorSeconds = timelinePositionSeconds;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-
-    realtimeStretchSource.setInputSource (getDesiredPreviewAudioSource());
-    if (resumePlayback)
-    {
-        attachPreviewAudioCallbackIfNeeded();
-        if (shouldMonitorStems())
-            startStemMonitoring();
-        else
-            previewTransport.start();
-        previewPlaybackActive = true;
-    }
-
-    refreshSpeedButtons();
-    refreshTransposeBox();
-    refreshTransportButtons();
     refreshPreviewState();
 }
 
 bool GuitarStemSplitAudioProcessorEditor::shouldMonitorStems() const
 {
-    bool anySolo = false;
-    bool anyMuted = false;
-
-    for (const auto& state : stemTrackStates)
-    {
-        anySolo = anySolo || state.soloed;
-        anyMuted = anyMuted || state.muted;
-    }
-
-    return anySolo || anyMuted;
-}
-
-bool GuitarStemSplitAudioProcessorEditor::isAnyPreviewRunning() const
-{
-    if (previewTransport.isPlaying())
-        return true;
-
-    return stemsMonitoringActive;
+    return ! stemTrackStates.empty() && (monitorMode != MonitorMode::original || previewReaderSource == nullptr);
 }
 
 bool GuitarStemSplitAudioProcessorEditor::shouldIncludeStemInMonitor (const StemTrackState& state, bool anySolo) const
 {
-    return anySolo ? state.soloed : ! state.muted;
+    if (state.stemName == "GUITAR" && useGuitarDetails)
+        return false;
+    if (isGuitarDetail (state.stemName) && ! useGuitarDetails)
+        return false;
+    return ! state.muted && (! anySolo || state.soloed);
 }
 
 double GuitarStemSplitAudioProcessorEditor::getSynchronizedTimelinePositionSeconds() const
 {
-    auto positionSeconds = masterTimelineAnchorSeconds;
-
-    if (previewPlaybackActive && masterTimelineAnchorTimestampMs > 0.0)
-    {
-        const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - masterTimelineAnchorTimestampMs) / 1000.0;
-        positionSeconds += juce::jmax (0.0, elapsed) * selectedPlaybackRate;
-    }
-
-    const auto lengthSeconds = getCurrentPreviewLengthSeconds();
-    if (lengthSeconds > 0.0)
-    {
-        positionSeconds = juce::jlimit (0.0, lengthSeconds, positionSeconds);
-    }
-
-    return positionSeconds;
+    return practicePlayback.getPosition();
 }
 
 void GuitarStemSplitAudioProcessorEditor::rebuildStemMonitorInputs()
 {
-    const auto currentSource = realtimeStretchSource.getInputSource();
-    const auto keepAlignedPosition = (currentSource == static_cast<juce::AudioSource*> (&stemsMixer))
-                                       ? getCurrentPreviewPositionSeconds()
-                                       : -1.0;
-
+    const juce::ScopedLock sl (practicePlayback.getLock());
     stemsMixer.removeAllInputs();
-
     bool anySolo = false;
     for (const auto& state : stemTrackStates)
-        anySolo = anySolo || state.soloed;
+        anySolo = anySolo || (state.soloed && shouldIncludeStemInMonitor (state, false));
 
     for (auto& state : stemTrackStates)
     {
-        if (state.transport == nullptr)
-            continue;
-
-        const auto includeTrack = shouldIncludeStemInMonitor (state, anySolo);
-        if (includeTrack)
+        state.includedInMix = state.transport != nullptr && shouldIncludeStemInMonitor (state, anySolo);
+        if (state.includedInMix)
             stemsMixer.addInputSource (state.transport.get(), false);
     }
 
-    if (keepAlignedPosition >= 0.0)
-        setAllPreviewPositions (keepAlignedPosition);
-
-    refreshTransportButtons();
+    syncMonitoringSourceToTrackState();
 }
 
 void GuitarStemSplitAudioProcessorEditor::syncMonitoringSourceToTrackState()
 {
-    auto* const desiredSource = getDesiredPreviewAudioSource();
-    auto* const currentSource = realtimeStretchSource.getInputSource();
+    auto* const desired = getDesiredPreviewAudioSource();
+    if (realtimeStretchSource.getInputSource() != desired)
+        realtimeStretchSource.setInputSource (desired);
 
-    if (! realtimeStretchSource.isAvailable()
-        && desiredSource == static_cast<juce::AudioSource*> (&stemsMixer)
-        && currentMonitorSelectionNeedsPitchPreservedStems (selectedPlaybackRate))
+    if (practicePlayback.isRunning())
+        seekPreviewSources (practicePlayback.getPosition());
+}
+
+void GuitarStemSplitAudioProcessorEditor::seekPreviewSources (double seconds)
+{
+    // Called from the audio thread on loop wrap, and under the same lock for
+    // UI changes. Only pull the active source. AudioTransportSource::stop()
+    // would wait for a render callback that disconnected lanes never receive.
+    if (realtimeStretchSource.getInputSource() == &stemsMixer)
     {
-        requestPitchPreservedPreviewRate (selectedPlaybackRate);
-        return;
-    }
-
-    if (currentSource == desiredSource)
-    {
-        refreshTransportButtons();
-        refreshPreviewState();
-        return;
-    }
-
-    const auto wasRunning = isAnyPreviewRunning();
-    const auto currentPosition = getSynchronizedTimelinePositionSeconds();
-
-    previewTransport.stop();
-    stopStemMonitoring();
-
-    realtimeStretchSource.setInputSource (desiredSource);
-    setAllPreviewPositions (currentPosition);
-    masterTimelineSeconds = currentPosition;
-    masterTimelineAnchorSeconds = currentPosition;
-    masterTimelineAnchorTimestampMs = juce::Time::getMillisecondCounterHiRes();
-
-    if (wasRunning)
-    {
-        attachPreviewAudioCallbackIfNeeded();
-        if (desiredSource == static_cast<juce::AudioSource*> (&stemsMixer))
-            startStemMonitoring();
-        else
-            previewTransport.start();
-        previewPlaybackActive = true;
+        for (auto& state : stemTrackStates)
+            if (state.includedInMix)
+            {
+                state.transport->setPosition (seconds);
+                state.transport->start();
+            }
     }
     else
     {
-        previewPlaybackActive = false;
+        previewTransport.setPosition (seconds);
+        previewTransport.start();
     }
-
-    refreshTransportButtons();
-    refreshPreviewState();
-}
-
-void GuitarStemSplitAudioProcessorEditor::startStemMonitoring()
-{
-    for (auto& state : stemTrackStates)
-        if (state.transport != nullptr)
-            if (! state.transport->isPlaying())
-                state.transport->start();
-    stemsMonitoringActive = true;
-}
-
-void GuitarStemSplitAudioProcessorEditor::stopStemMonitoring()
-{
-    for (auto& state : stemTrackStates)
-        if (state.transport != nullptr && state.transport->isPlaying())
-            state.transport->stop();
-    stemsMonitoringActive = false;
+    realtimeStretchSource.reset();
 }
 
 void GuitarStemSplitAudioProcessorEditor::setAllPreviewPositions (double seconds)
 {
-    const auto playbackSeconds = realtimeStretchSource.isAvailable()
-                                   ? seconds
-                                   : (selectedPlaybackRate > 0.0 ? seconds / selectedPlaybackRate : seconds);
-    previewTransport.setPosition (playbackSeconds);
-    for (auto& state : stemTrackStates)
-        if (state.transport != nullptr)
-            state.transport->setPosition (playbackSeconds);
-    realtimeStretchSource.reset();
+    masterTimelineSeconds = juce::jlimit (0.0, getCurrentPreviewLengthSeconds(), seconds);
+    practicePlayback.setPosition (masterTimelineSeconds);
 }
 
 double GuitarStemSplitAudioProcessorEditor::getCurrentPreviewPositionSeconds() const
 {
-    return masterTimelineSeconds;
+    return practicePlayback.getPosition();
 }
 
 double GuitarStemSplitAudioProcessorEditor::getCurrentPreviewLengthSeconds() const
 {
-    if (previewTransport.getLengthInSeconds() > 0.0)
-        return realtimeStretchSource.isAvailable() ? previewTransport.getLengthInSeconds()
-                                                   : previewTransport.getLengthInSeconds() * selectedPlaybackRate;
-
-    if (shouldMonitorStems())
+    const auto duration = [] (const auto& source)
     {
-        double length = 0.0;
-        for (const auto& state : stemTrackStates)
-            if (state.transport != nullptr)
-                length = juce::jmax (length, state.transport->getLengthInSeconds());
-        return realtimeStretchSource.isAvailable() ? length : length * selectedPlaybackRate;
-    }
+        auto* reader = source->getAudioFormatReader();
+        return reader->sampleRate > 0.0 ? (double) reader->lengthInSamples / reader->sampleRate : 0.0;
+    };
+    if (previewReaderSource != nullptr)
+        return duration (previewReaderSource);
 
     double length = 0.0;
     for (const auto& state : stemTrackStates)
-        if (state.transport != nullptr)
-            length = juce::jmax (length, state.transport->getLengthInSeconds());
-
-    return realtimeStretchSource.isAvailable() ? length : length * selectedPlaybackRate;
+        if (state.readerSource != nullptr)
+            length = juce::jmax (length, duration (state.readerSource));
+    return length;
 }
 
 void GuitarStemSplitAudioProcessorEditor::attachPreviewAudioCallbackIfNeeded()
 {
+    if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnit
+        || audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_VST3)
+    {
+        if (! previewAudioCallbackAttached)
+            audioProcessor.setHostPreview (&practicePlayback);
+        previewAudioCallbackAttached = true;
+        return;
+    }
 #if JucePlugin_Build_Standalone
     if (! previewAudioCallbackAttached)
         if (auto* holder = juce::StandalonePluginHolder::getInstance())
@@ -4434,6 +3859,14 @@ void GuitarStemSplitAudioProcessorEditor::attachPreviewAudioCallbackIfNeeded()
 
 void GuitarStemSplitAudioProcessorEditor::detachPreviewAudioCallbackIfNeeded()
 {
+    if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_AudioUnit
+        || audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_VST3)
+    {
+        if (previewAudioCallbackAttached)
+            audioProcessor.setHostPreview (nullptr);
+        previewAudioCallbackAttached = false;
+        return;
+    }
 #if JucePlugin_Build_Standalone
     if (previewAudioCallbackAttached)
         if (auto* holder = juce::StandalonePluginHolder::getInstance())
@@ -4455,38 +3888,24 @@ void GuitarStemSplitAudioProcessorEditor::refreshRunButtonAppearance()
 
 void GuitarStemSplitAudioProcessorEditor::refreshSettingsSummary()
 {
-    const auto currentOutput = audioProcessor.getSelectedOutputDirectory();
+    const auto currentOutput = exportBase;
     const auto outputText = currentOutput != juce::File() && currentOutput.getFullPathName().isNotEmpty()
                               ? currentOutput.getFullPathName()
-                              : "Same folder as the imported source file";
+                              : Strings::tr ("Same folder as the imported source file");
     settingsPathLabel.setText (Strings::tr ("Default export path: ") + outputText, juce::dontSendNotification);
 
-    juce::String audioDeviceText = "Audio engine: CoreAudio standalone host";
+    auto deviceText = Strings::tr ("Audio follows your DAW output.");
 #if JucePlugin_Build_Standalone
-    if (auto* holder = juce::StandalonePluginHolder::getInstance())
-    {
-        if (auto* device = holder->deviceManager.getCurrentAudioDevice())
+    if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
         {
-            audioDeviceText = "Audio engine: " + device->getName()
-                            + " | outputs " + juce::String (device->getActiveOutputChannels().countNumberOfSetBits());
+            auto* device = holder->deviceManager.getCurrentAudioDevice();
+            deviceText = device == nullptr ? Strings::tr ("No active output device") : device->getName();
         }
-        else
-        {
-            audioDeviceText = "Audio engine: no active output device";
-        }
-    }
 #endif
-
-    settingsAudioLabel.setText (
-        audioDeviceText + " | Workflow: " + currentWorkflowLabel()
-        + " | Format: " + audioProcessor.getSelectedOutputFormat().toUpperCase(),
-        juce::dontSendNotification
-    );
-
-    settingsHintLabel.setText (
-        "Token management, persistent defaults, and explicit device routing land in later refactor sprints.",
-        juce::dontSendNotification
-    );
+    settingsAudioLabel.setText (deviceText, juce::dontSendNotification);
+    settingsHintLabel.setText (Strings::tr ("Cloud is optional. Store your MVSep token in ~/.guitar_stem_split/mvsep_api_token.txt"),
+                               juce::dontSendNotification);
 }
 
 void GuitarStemSplitAudioProcessorEditor::ensureStandaloneAudioDeviceReady()
@@ -4516,7 +3935,7 @@ void GuitarStemSplitAudioProcessorEditor::openStandaloneAudioSettings()
 
 bool GuitarStemSplitAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    if (activeTab != EditorTab::separation || files.isEmpty())
+    if (activeTab != EditorTab::separation || cachedStatus.running || files.isEmpty())
         return false;
 
     const juce::File file (files[0]);
@@ -4528,6 +3947,7 @@ void GuitarStemSplitAudioProcessorEditor::fileDragEnter (const juce::StringArray
     juce::ignoreUnused (x, y);
     dragActive = isInterestedInFileDrag (files);
     originalWaveformView.setDragActive (dragActive);
+    repaint (waveformBounds);
 }
 
 void GuitarStemSplitAudioProcessorEditor::fileDragExit (const juce::StringArray& files)
@@ -4535,6 +3955,7 @@ void GuitarStemSplitAudioProcessorEditor::fileDragExit (const juce::StringArray&
     juce::ignoreUnused (files);
     dragActive = false;
     originalWaveformView.setDragActive (false);
+    repaint (waveformBounds);
     refreshPreviewState();
 }
 
@@ -4543,10 +3964,14 @@ void GuitarStemSplitAudioProcessorEditor::filesDropped (const juce::StringArray&
     juce::ignoreUnused (x, y);
 
     if (isInterestedInFileDrag (files))
+    {
         importAudioFile (juce::File (files[0]));
+        showSplitConfigurationDialog();
+    }
 
     dragActive = false;
     originalWaveformView.setDragActive (false);
+    repaint (waveformBounds);
     refreshUi();
 }
 
@@ -4580,17 +4005,21 @@ void GuitarStemSplitAudioProcessorEditor::refreshHistory (bool force)
     {
         historyEntries.clear();
         historyBox.clear (juce::dontSendNotification);
+        for (auto* b : { &openHistoryManifestButton, &openHistoryLogButton, &openHistoryOutputButton })
+            b->setEnabled (false);
         historyDetailLabel.setText (Strings::tr ("No task history yet."), juce::dontSendNotification);
         return;
     }
 
     const auto modified = file.getLastModificationTime();
-    if (modified == historyLastModified && historyBox.getNumItems() > 0)
+    if (! force && modified == historyLastModified)
         return;
 
     historyLastModified = modified;
+    juce::String previousId;
+    if (auto* previous = selectedHistoryEntry())
+        previousId = previous->getProperty ("id", "").toString();
     historyEntries.clear();
-    const auto previousSelectionId = historyBox.getSelectedId();
     historyBox.clear (juce::dontSendNotification);
 
     const auto parsed = juce::JSON::parse (file.loadFileAsString());
@@ -4603,6 +4032,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshHistory (bool force)
     const auto* array = parsed.getArray();
     if (array == nullptr || array->isEmpty())
     {
+        for (auto* b : { &openHistoryManifestButton, &openHistoryLogButton, &openHistoryOutputButton })
+            b->setEnabled (false);
         historyDetailLabel.setText (Strings::tr ("No task history yet."), juce::dontSendNotification);
         return;
     }
@@ -4611,15 +4042,16 @@ void GuitarStemSplitAudioProcessorEditor::refreshHistory (bool force)
     int restoredSelectionId = 0;
     for (const auto& entry : *array)
     {
-        historyEntries.add (entry);
         auto* object = entry.getDynamicObject();
         if (object == nullptr)
             continue;
+        historyEntries.add (entry);
         const auto inputFile = juce::File (object->getProperty ("input_file").toString());
-        const auto summary = object->getProperty ("summary").toString();
-        const auto label = inputFile.getFileName() + " | " + summary;
+        const auto created = juce::Time ((juce::int64) ((double) object->getProperty ("created_at") * 1000.0));
+        const auto label = created.formatted ("%Y-%m-%d  %H%M") + "     " + inputFile.getFileName() + "    /    "
+            + ((bool) object->getProperty ("success") ? Strings::tr ("Split complete") : Strings::tr ("Failed"));
         historyBox.addItem (label, itemId);
-        if (itemId == previousSelectionId)
+        if (object->getProperty ("id").toString() == previousId)
             restoredSelectionId = itemId;
         ++itemId;
     }
@@ -4641,31 +4073,8 @@ void GuitarStemSplitAudioProcessorEditor::refreshMvsepAccountInfo()
             if (safeThis == nullptr)
                 return;
 
-            juce::ChildProcess process;
-            const auto appBundle = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
-            const auto resources = appBundle.getChildFile ("Contents").getChildFile ("Resources");
-            const auto pythonRoot = resources.getChildFile ("backend").getChildFile ("python");
-            const auto sitePackages = resources.getChildFile ("runtime").getChildFile ("lib").getChildFile ("python3.9").getChildFile ("site-packages");
-
-            juce::StringArray cmd;
-            cmd.add ("/usr/bin/env");
-            cmd.add ("PYTHONPATH=" + pythonRoot.getFullPathName() + ":" + sitePackages.getFullPathName());
-            cmd.add ("/usr/bin/python3");
-            cmd.add ("-m");
-            cmd.add ("guitar_stem_split");
-            cmd.add ("mvsep-user");
-
-            if (! process.start (cmd))
-            {
-                juce::MessageManager::callAsync ([safeThis]()
-                {
-                    if (safeThis != nullptr)
-                        safeThis->mvsepInfoLabel.setText (Strings::tr ("MVSep: unable to start account check."), juce::dontSendNotification);
-                });
-                return;
-            }
-
-            const auto output = process.readAllProcessOutput();
+            juce::String output, error;
+            runPythonModuleCommand ({ "mvsep-user" }, output, error);
             juce::MessageManager::callAsync (
                 [safeThis, output]()
                 {
@@ -4719,47 +4128,25 @@ void GuitarStemSplitAudioProcessorEditor::updateHistoryDetail()
         return;
     }
 
-    juce::String exportPreview;
-    if (auto* recordsArray = object->getProperty ("export_records").getArray())
-    {
-        const auto previewCount = juce::jmin (3, recordsArray->size());
-        for (int index = 0; index < previewCount; ++index)
-        {
-            if (auto* recordObject = recordsArray->getReference (index).getDynamicObject())
-            {
-                exportPreview << "\n- "
-                              << recordObject->getProperty ("name").toString()
-                              << " ("
-                              << recordObject->getProperty ("category").toString()
-                              << ")";
-            }
-        }
-
-        if ((int) recordsArray->size() > previewCount)
-            exportPreview << "\n- +" << juce::String ((int) recordsArray->size() - previewCount) << " more exports";
-    }
-
-    const auto inputMd5 = object->getProperty ("input_md5").toString();
-    const auto splitHash = object->getProperty ("guitar_split_hash").toString();
-
-    historyDetailLabel.setText (
-        "Input: " + juce::File (object->getProperty ("input_file").toString()).getFileName() + "\n"
-        "Mode: " + object->getProperty ("process_mode").toString()
-        + " | Splitter: " + object->getProperty ("guitar_splitter").toString()
-        + " | Format: " + object->getProperty ("output_format").toString()
-        + " | MP3: " + object->getProperty ("mp3_bitrate_kbps").toString() + "kbps\n"
-        "Success: " + object->getProperty ("success").toString()
-        + " | Created: " + juce::Time ((juce::int64) ((double) object->getProperty ("created_at") * 1000.0)).toString (true, true, true, true) + "\n"
-        "MD5: " + (inputMd5.isNotEmpty() ? inputMd5 : "not recorded") + "\n"
-        "Exports: " + object->getProperty ("export_count").toString()
-        + " | Stems: " + object->getProperty ("stem_count").toString()
-        + " | Guitar Detail: " + object->getProperty ("guitar_detail_count").toString()
-        + (splitHash.isNotEmpty() ? " | Hash: " + splitHash : "") + "\n"
-        "Output: " + object->getProperty ("output_dir").toString() + "\n"
-        "Summary: " + object->getProperty ("summary").toString()
-        + (exportPreview.isNotEmpty() ? "\nRecent Exports:" + exportPreview : ""),
-        juce::dontSendNotification
-    );
+    auto value = [object] (const char* key) { return object->getProperty (key).toString(); };
+    auto provider = value ("provider");
+    if (provider.isEmpty())
+        provider = object->getProperty ("manifest").getProperty ("guitar_split", {}).getProperty ("provider", "").toString();
+    if (provider == "local-feature")
+        provider = Strings::tr ("Local features");
+    if (provider == "none")
+        provider = Strings::tr ("Local six stems");
+    const auto output = value ("output_dir");
+    juce::String detail = juce::File (value ("input_file")).getFileName() + "    /    " + value ("output_format").toUpperCase();
+    detail << "\n\n" << Strings::tr ("Stems") << "    " << value ("stem_count")
+           << "       " << Strings::tr ("Guitar details") << "    " << value ("guitar_detail_count") << "       " << provider
+           << "\n\n" << Strings::tr ("Output folder") << "\n" << output;
+    if (value ("warning").isNotEmpty() || value ("error").isNotEmpty())
+        detail << "\n\n" << value ("warning") << value ("error");
+    historyDetailLabel.setText (detail, juce::dontSendNotification);
+    openHistoryOutputButton.setEnabled (juce::File (output).isDirectory());
+    openHistoryLogButton.setEnabled (juce::File (value ("log_file")).existsAsFile());
+    openHistoryManifestButton.setEnabled (juce::File (value ("manifest_file")).existsAsFile());
 }
 
 juce::var* GuitarStemSplitAudioProcessorEditor::selectedHistoryEntry()
@@ -4796,9 +4183,9 @@ juce::String GuitarStemSplitAudioProcessorEditor::formatElapsedLabel (double ela
     const auto seconds = totalSeconds % 60;
 
     if (hours > 0)
-        return Strings::tr ("elapsed ") + juce::String::formatted ("%d:%02d:%02d", hours, minutes, seconds);
+        return juce::String::formatted ("%d:%02d:%02d", hours, minutes, seconds);
 
-    return Strings::tr ("elapsed ") + juce::String::formatted ("%02d:%02d", minutes, seconds);
+    return juce::String::formatted ("%02d:%02d", minutes, seconds);
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::translateBackendMessage (const juce::String& message) const
@@ -4842,7 +4229,7 @@ juce::String GuitarStemSplitAudioProcessorEditor::translateBackendMessage (const
         return Strings::tr ("Stage 2/4: Exporting stem ") + rest;
     }
 
-    return message;
+    return Strings::tr (message);
 }
 
 juce::String GuitarStemSplitAudioProcessorEditor::buildRunningSummary (const BackendBridge::Status& status) const
@@ -4898,112 +4285,94 @@ void GuitarStemSplitAudioProcessorEditor::updateStatusText (const BackendBridge:
 {
     updateRunningTelemetry (status);
     progressValue = status.progress;
-    auto text = translateBackendMessage (status.message);
-
-    if (status.failed && status.error.isNotEmpty())
-        text = text + "\n" + status.error.upToFirstOccurrenceOf ("\n", false, false);
-
-    statusLabel.setText (text, juce::dontSendNotification);
-
-    auto phaseState = [&status] (const juce::String& targetPhase) -> juce::String
-    {
-        if (status.phase == "error" || status.phase == "cancelled")
-            return "-";
-        if (status.phase == targetPhase)
-            return "running";
-        if ((targetPhase == "prepare" && status.progress > 0.02)
-            || (targetPhase == "stage-1" && status.progress >= 0.55)
-            || (targetPhase == "stage-2" && status.progress >= 0.92)
-            || (targetPhase == "finalize" && status.finished))
-            return "done";
-        return "pending";
-    };
-
-    if (isMelBandRoformerWorkflow (audioProcessor.getSelectedModelPreset()))
-    {
-        stepsLabel.setText(
-            Strings::tr ("Workflow: Mel Guitar + Lead/Rhythm") + "\n"
-            + Strings::tr ("1. Prepare: ") + Strings::tr (phaseState ("prepare")) + "\n"
-            + Strings::tr ("2. Mel guitar isolate: ") + Strings::tr (phaseState ("stage-1")) + "\n"
-            + Strings::tr ("3. Local lead/rhythm split: ") + Strings::tr (phaseState ("stage-2")) + "\n"
-            + Strings::tr ("4. Finalize export: ") + Strings::tr (phaseState ("finalize")),
-            juce::dontSendNotification
-        );
-    }
-    else if (audioProcessor.getSelectedProcessMode() == "stems-only")
-    {
-        stepsLabel.setText(
-            Strings::tr ("Workflow: 6 Stems Only") + "\n"
-            + Strings::tr ("1. Prepare: ") + Strings::tr (phaseState ("prepare")) + "\n"
-            + Strings::tr ("2. Demucs 6 stems: ") + Strings::tr (phaseState ("stage-1")) + "\n"
-            + Strings::tr ("3. Finalize export: ") + Strings::tr (phaseState ("finalize")),
-            juce::dontSendNotification
-        );
-    }
-    else
-    {
-        stepsLabel.setText(
-            Strings::tr ("Workflow: 6 Stems + Lead/Rhythm") + "\n"
-            + Strings::tr ("1. Prepare: ") + Strings::tr (phaseState ("prepare")) + "\n"
-            + Strings::tr ("2. Demucs 6 stems: ") + Strings::tr (phaseState ("stage-1")) + "\n"
-            + Strings::tr ("3. MVSep Lead/Rhythm: ") + Strings::tr (phaseState ("stage-2")) + "\n"
-            + Strings::tr ("4. Finalize export: ") + Strings::tr (phaseState ("finalize")),
-            juce::dontSendNotification
-        );
-    }
-
-    if (status.manifestFile.existsAsFile())
-        manifestLabel.setText (Strings::tr ("Manifest: ") + status.manifestFile.getFullPathName(), juce::dontSendNotification);
-    else
-        manifestLabel.setText (
-            Strings::tr ("Preset: ") + audioProcessor.getSelectedPreset()
-            + "  |  " + Strings::tr ("Workflow: ") + currentWorkflowLabel()
-            + "  |  " + Strings::tr ("Format: ") + audioProcessor.getSelectedOutputFormat().toUpperCase(),
-            juce::dontSendNotification
-        );
-
-    if (status.logFile != juce::File())
-        monitorLabel.setText (Strings::tr ("Log: ") + status.logFile.getFullPathName(), juce::dontSendNotification);
-
-    if (status.finished && ! status.failed)
-    {
-        auto summary = status.resultSummary;
-        if (summary.startsWith ("Done in "))
-            summary = Strings::tr ("Done in ") + summary.fromFirstOccurrenceOf ("Done in ", false, false);
-        resultDetailLabel.setText (
-            summary.isNotEmpty() ? summary : Strings::tr ("Task completed successfully."),
-            juce::dontSendNotification
-        );
-        errorDetailLabel.setText (Strings::tr ("No errors."), juce::dontSendNotification);
-    }
+    addSongButton.setEnabled (! status.running);
+    importLinkButton.setEnabled (! status.running || urlImportInProgress);
+    downloadsBox.setEnabled (! status.running);
+    if (! status.running)
+        cancelButton.setButtonText (Strings::tr ("Cancel"));
+    cancelButton.setEnabled (status.running && cancelButton.getButtonText() != Strings::tr ("Cancelling…"));
+    openOutputButton.setEnabled (audioProcessor.getSelectedOutputDirectory().isDirectory());
+    const auto separator = juce::String::fromUTF8 ("   ·   ");
+    juce::String message;
+    if (status.running)
+        message = status.inputFile.getFileName() + separator + translateBackendMessage (status.message);
+    else if (status.phase == "cancelled")
+        message = Strings::tr ("Split cancelled");
     else if (status.failed)
-    {
-        juce::String category = "runtime";
-        if (status.phase == "stage-1")
-            category = "demucs";
-        else if (status.phase == "stage-2")
-            category = "lead/rhythm split";
-        else if (status.phase == "finalize")
-            category = "export";
-
-        resultDetailLabel.setText (Strings::tr ("Task failed before full output was produced."), juce::dontSendNotification);
-        errorDetailLabel.setText (
-            "category=" + category + " | " + status.error,
-            juce::dontSendNotification
-        );
-    }
+        message = Strings::tr ("Split failed") + separator + (status.error.isNotEmpty() ? status.error : status.message);
+    else if (status.finished)
+        message = status.inputFile.getFileName() + separator + Strings::tr ("Split complete")
+                + (status.warning.isNotEmpty() ? separator + status.warning
+                   : status.provider == "local-feature" ? separator + Strings::tr ("Estimated lead and rhythm") : juce::String());
     else
-    {
-        const auto runningSummary = buildRunningSummary (status);
-        resultDetailLabel.setText (
-            runningSummary.isNotEmpty() ? runningSummary
-                                        : Strings::tr ("Live summary appears here while a task is running."),
-            juce::dontSendNotification
-        );
-        errorDetailLabel.setText (Strings::tr ("No errors."), juce::dontSendNotification);
-    }
+        message = Strings::tr ("Space to play   ·   S solo   ·   M mute   ·   Double-click a stem level to reset");
+    statusLabel.setColour (juce::Label::textColourId, status.failed || status.warning.isNotEmpty() ? Theme::danger() : Theme::textMuted());
+    statusLabel.setText (message.upToFirstOccurrenceOf ("\n", false, false), juce::dontSendNotification);
+    statusLabel.setTooltip (message);
+}
 
-    runButton.setEnabled (! status.running);
-    cancelButton.setEnabled (status.running);
-    refreshRunButtonAppearance();
+void GuitarStemSplitAudioProcessorEditor::refreshDownloads()
+{
+    downloadsBox.clear (juce::dontSendNotification);
+    downloadedPaths.clear();
+    auto files = getApplicationSupportStateDirectory().getChildFile ("imports")
+        .findChildFiles (juce::File::findFiles, true, "*.wav;*.mp3;*.flac;*.m4a");
+    for (auto& file : files)
+    {
+        downloadedPaths.add (file.getFullPathName());
+        downloadsBox.addItem (file.getFileName(), downloadedPaths.size());
+    }
+    downloadsBox.setTextWhenNothingSelected (Strings::tr ("Downloads") + "  (" + juce::String (downloadedPaths.size()) + ")");
+}
+
+void GuitarStemSplitAudioProcessorEditor::exportPracticeFiles()
+{
+    if (exportBusy || ! loadedManifestFile.existsAsFile())
+        return;
+    juce::File guitar;
+    for (const auto& st : stemTrackStates)
+        if (st.stemName == "GUITAR")
+            guitar = st.file;
+    const auto manifest = loadedManifestFile;
+    const auto root = audioProcessor.getSelectedOutputDirectory();
+    juce::PopupMenu menu;
+    menu.addItem (1, Strings::tr ("Offline practice package"));
+    menu.addItem (2, Strings::tr ("Left / right guitar channels"), guitar.existsAsFile());
+    const juce::Component::SafePointer<GuitarStemSplitAudioProcessorEditor> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportButton),
+        [safe, manifest, guitar, root] (int selection)
+        {
+            if (! safe || selection == 0)
+                return;
+            const bool package = selection == 1;
+            const auto dest = root.getChildFile ((package ? "Practice - " : "LR - ") + juce::Uuid().toString().substring (0, 8));
+            juce::StringArray args { package ? "practice-package" : "lr-split", package ? "--manifest-dir" : "--guitar",
+                                     (package ? manifest.getParentDirectory() : guitar).getFullPathName(),
+                                     "--output", dest.getFullPathName() };
+            safe->exportBusy = true;
+            safe->statusLabel.setText (Strings::tr ("Exporting…"), juce::dontSendNotification);
+            juce::Thread::launch ([safe, args, dest, package]
+            {
+                juce::String output, error;
+                const auto launchError = runPythonModuleCommand (args, output, error);
+                if (launchError.isNotEmpty())
+                    error = launchError;
+                // A centred guitar is a valid analysis result with no files.
+                if (error.isEmpty() && ! package && ! (bool) juce::JSON::parse (output)["produced"])
+                    error = Strings::tr ("No distinct left and right guitars detected. No files exported.");
+                if (error.isEmpty() && ! (package ? dest.getChildFile ("player.html").existsAsFile()
+                                                 : dest.getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 2))
+                    error = Strings::tr ("Could not verify the exported files.");
+                juce::MessageManager::callAsync ([safe, dest, error]
+                {
+                    if (! safe)
+                        return;
+                    safe->exportBusy = false;
+                    safe->statusLabel.setText (error.isEmpty() ? Strings::tr ("Export complete") : error.getLastCharacters (180),
+                                               juce::dontSendNotification);
+                    if (error.isEmpty())
+                        dest.revealToUser();
+                });
+            });
+        });
 }

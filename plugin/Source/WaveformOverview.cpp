@@ -1,5 +1,6 @@
 #include "WaveformOverview.h"
 #include "Theme.h"
+#include "Strings.h"
 
 #include <cmath>
 #include <vector>
@@ -28,10 +29,8 @@ void WaveformOverview::paint (juce::Graphics& g)
 {
     auto bounds = getLocalBounds().toFloat();
     const auto waveformArea = getWaveformArea();
-    const auto cornerSize = 20.0f;
+    const auto cornerSize = 9.0f;
 
-    g.setColour (showContainerChrome ? Theme::panel() : Theme::panel());
-    g.fillRoundedRectangle (bounds, cornerSize);
 
     if (showContainerChrome)
         Theme::drawRecessedPanel (g, bounds, 14.0f);
@@ -93,8 +92,8 @@ void WaveformOverview::paint (juce::Graphics& g)
     {
         g.setColour (Theme::textMuted());
         g.setFont (Theme::bodyFont (15.0f));
-        g.drawFittedText ("Drop an audio file here or choose one to render the original waveform.",
-                          getLocalBounds().reduced (36), juce::Justification::centred, 3);
+        g.drawFittedText (Strings::tr ("Drop audio here"),
+                          getLocalBounds().reduced (14), juce::Justification::centred, 3);
     }
 
     if (dragActive)
@@ -130,7 +129,6 @@ void WaveformOverview::mouseDown (const juce::MouseEvent& event)
 {
     grabKeyboardFocus();
     isSelectingRegion = false;
-    keyboardLoopAnchorSeconds.reset();
 
     if (beginBeatGridDrag (event))
         return;
@@ -156,6 +154,7 @@ void WaveformOverview::mouseDrag (const juce::MouseEvent& event)
     if (! isSelectingRegion)
         return;
 
+    keyboardLoopAnchorSeconds.reset();
     // Loop points land on beat-grid lines when the grid is visible; hold
     // Shift for free placement.
     const auto snapDisabled = event.mods.isShiftDown();
@@ -228,23 +227,36 @@ bool WaveformOverview::keyPressed (const juce::KeyPress& key)
     const auto character = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
 
     if (character == '[' || character == 'i')
+        return markLoopPoint (true, key.getModifiers().isShiftDown());
+    if (character == ']' || character == 'o')
+        return markLoopPoint (false, key.getModifiers().isShiftDown());
+    return false;
+}
+
+bool WaveformOverview::markLoopPoint (bool isStart, bool disableSnap)
+{
+    const auto duration = juce::jmax (thumbnail.getTotalLength(), durationSeconds);
+    if (duration <= 0.0)
+        return false;
+
+    const auto seconds = juce::jlimit (0.0, duration, playheadSeconds);
+    if (isStart)
     {
-        keyboardLoopAnchorSeconds = currentSeconds;
+        clearLoopRegion();
+        keyboardLoopAnchorSeconds = snapLoopPointToBeatGrid (seconds, disableSnap);
+        if (onLoopRegionChanged)
+            onLoopRegionChanged (0.0, 0.0);
         repaint();
         return true;
     }
 
-    if (character == ']' || character == 'o')
-    {
-        if (! keyboardLoopAnchorSeconds.has_value())
-            return false;
+    if (! keyboardLoopAnchorSeconds.has_value())
+        return false;
 
-        publishKeyboardLoopRegion (*keyboardLoopAnchorSeconds, currentSeconds);
-        keyboardLoopAnchorSeconds.reset();
-        return true;
-    }
-
-    return false;
+    const auto anchor = *keyboardLoopAnchorSeconds;
+    keyboardLoopAnchorSeconds.reset();
+    publishKeyboardLoopRegion (anchor, seconds, disableSnap);
+    return true;
 }
 
 void WaveformOverview::focusGained (FocusChangeType)
@@ -436,7 +448,7 @@ juce::Rectangle<float> WaveformOverview::getWaveformArea() const
 {
     const auto bounds = getLocalBounds().toFloat();
     return showContainerChrome ? bounds.reduced (18.0f, 24.0f)
-                               : bounds.reduced (16.0f, 16.0f);
+                               : bounds.reduced (16.0f, bounds.getHeight() < 90.f ? 7.f : 16.f);
 }
 
 double WaveformOverview::positionToSeconds (float mouseX) const
@@ -541,13 +553,11 @@ void WaveformOverview::seekToSeconds (double seconds)
         onSeekRequested (clampedSeconds);
 }
 
-void WaveformOverview::publishKeyboardLoopRegion (double startSeconds, double endSeconds)
+void WaveformOverview::publishKeyboardLoopRegion (double startSeconds, double endSeconds, bool disableSnap)
 {
+    endSeconds = snapLoopPointToBeatGrid (endSeconds, disableSnap);
     loopStartSeconds = juce::jmax (0.0, juce::jmin (startSeconds, endSeconds));
     loopEndSeconds = juce::jmax (loopStartSeconds, juce::jmax (startSeconds, endSeconds));
-    // Keyboard loop points snap to the beat grid too (when it is visible).
-    loopStartSeconds = snapLoopPointToBeatGrid (loopStartSeconds, false);
-    loopEndSeconds = snapLoopPointToBeatGrid (loopEndSeconds, false);
     isSelectingRegion = false;
 
     if (std::abs (loopEndSeconds - loopStartSeconds) < 0.05)

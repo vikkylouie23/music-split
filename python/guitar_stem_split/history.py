@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -56,49 +57,48 @@ def _history_lock(target: Path, timeout_seconds: float = 5.0) -> Iterator[None]:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def _write_history(target: Path, entries: list) -> None:
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as handle:
+        tmp = Path(handle.name)
+        try:
+            json.dump(entries, handle, indent=2, ensure_ascii=False, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def _read_history(target: Path) -> list:
+    if not target.exists():
+        return []
+    entries = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError(f"Malformed history: {target}")
+    return entries
+
+
 def migrate_legacy_history_if_needed() -> Path:
-    new_file = history_file()
-    old_file = legacy_history_file()
-
-    if new_file.exists() or not old_file.exists():
-        return new_file
-
-    new_file.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        new_file.write_text(old_file.read_text(encoding="utf-8"), encoding="utf-8")
-    except Exception:
-        return old_file
-    return new_file
+    target = history_file()
+    legacy = legacy_history_file()
+    if not target.exists() and legacy.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with _history_lock(target):
+            if not target.exists():
+                _write_history(target, _read_history(legacy))
+    return target
 
 
-def append_history_entry(entry: dict[str, Any], max_entries: int = 30) -> None:
+def append_history_entry(entry: dict[str, Any], max_entries: int | None = None) -> None:
     target = migrate_legacy_history_if_needed()
     target.parent.mkdir(parents=True, exist_ok=True)
-
     with _history_lock(target):
-        if target.exists():
-            try:
-                current = json.loads(target.read_text(encoding="utf-8"))
-                if not isinstance(current, list):
-                    current = []
-            except Exception:
-                current = []
-        else:
-            current = []
-
-        current.insert(
-            0,
-            {
-                "id": uuid.uuid4().hex,
-                "created_at": time.time(),
-                **entry,
-            },
-        )
-        current = current[:max_entries]
-
-        tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, target)
+        # A malformed library must be left intact for recovery, never reset.
+        current = _read_history(target)
+        if entry.get("id") and any(isinstance(item, dict) and item.get("id") == entry["id"] for item in current):
+            raise ValueError("Job ID already used in history")
+        current.insert(0, {"id": uuid.uuid4().hex, "created_at": time.time(), **entry})
+        _write_history(target, current if max_entries is None else current[:max_entries])
 
 
 def compute_file_md5(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -142,52 +142,39 @@ def summarize_manifest_exports(manifest: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def upsert_workspace_state(entry_id: str, state: dict[str, Any], *, target: Path | None = None) -> dict[str, Any] | None:
-    """Merge practice workspace state (volume/solo/mute/loop/speed/key) into a history entry."""
-    history_path = target or history_file()
-    if not history_path.exists():
-        return None
-
-    with _history_lock(history_path):
-        try:
-            entries = json.loads(history_path.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-        if not isinstance(entries, list):
-            return None
-
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            if str(entry.get("id", "")) == entry_id or str(entry.get("input_md5", "")) == entry_id:
-                existing = entry.get("workspace")
-                merged = dict(existing) if isinstance(existing, dict) else {}
-                merged.update(state)
-                entry["workspace"] = merged
-                entry["workspace_updated_at"] = time.time()
-                tmp = history_path.with_name(f"{history_path.name}.{os.getpid()}.tmp")
-                tmp.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
-                os.replace(tmp, history_path)
-                return merged
+def _find_entry(entries: list, entry_id: str) -> dict[str, Any] | None:
+    if entry_id:
+        for field in ("id", "input_md5"):
+            for entry in entries:
+                if isinstance(entry, dict) and str(entry.get(field, "")) == entry_id:
+                    return entry
     return None
+
+
+def upsert_workspace_state(entry_id: str, state: dict[str, Any], *, target: Path | None = None) -> dict[str, Any] | None:
+    """Merge workspace updates while ignoring late snapshots for the same track."""
+    history_path = target or migrate_legacy_history_if_needed()
+    with _history_lock(history_path):
+        entries = _read_history(history_path)
+        entry = _find_entry(entries, entry_id)
+        if entry is None:
+            return None
+        existing = entry.get("workspace")
+        merged = dict(existing) if isinstance(existing, dict) else {}
+        old = merged.get("revision")
+        new = state.get("revision")
+        if isinstance(old, (int, float)) and isinstance(new, (int, float)) and new < old:
+            return merged
+        merged.update(state)
+        entry["workspace"] = merged
+        entry["workspace_updated_at"] = time.time()
+        _write_history(history_path, entries)
+        return merged
 
 
 def load_workspace_state(entry_id: str, *, target: Path | None = None) -> dict[str, Any] | None:
-    history_path = target or history_file()
-    if not history_path.exists():
-        return None
-
+    history_path = target or migrate_legacy_history_if_needed()
     with _history_lock(history_path):
-        try:
-            entries = json.loads(history_path.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-        if not isinstance(entries, list):
-            return None
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            if str(entry.get("id", "")) == entry_id or str(entry.get("input_md5", "")) == entry_id:
-                workspace = entry.get("workspace")
-                return dict(workspace) if isinstance(workspace, dict) else None
-    return None
+        entry = _find_entry(_read_history(history_path), entry_id)
+        workspace = entry.get("workspace") if entry else None
+        return dict(workspace) if isinstance(workspace, dict) else None

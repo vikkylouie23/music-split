@@ -82,6 +82,18 @@ int main()
         std::cout << " error=" << error;
 
     std::cout << "\n";
+    // Prime a short block as a low-latency host would, without relying on
+    // additional silent callbacks to fill SoundTouch's analysis window.
+    stretch.setPitchSemiTones (0);
+    stretch.setRate (0.35);
+    stretch.prepareToPlay (32, 48000.0);
+    buffer.clear();
+    stretch.getNextAudioBlock ({ &buffer, 16, 32 });
+    const auto shortBlockOk = buffer.getMagnitude (0, 16, 32) > 0.001f
+                              && buffer.getMagnitude (0, 0, 16) < 0.0001f
+                              && buffer.getMagnitude (0, 48, 64) < 0.0001f;
+    stretch.releaseResources();
+    std::cout << "35% speed, first 32-frame block=" << (shortBlockOk ? "ok" : "failed") << "\n";
     const auto pitchShiftOk = shiftedFrequency > 330.0 && shiftedFrequency < 550.0;
-    return available && maxMagnitude > 0.0 && pitchShiftOk ? 0 : 1;
+    return available && maxMagnitude > 0.0 && pitchShiftOk && shortBlockOk ? 0 : 1;
 }

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import tempfile
 from pathlib import Path
 
 SHORT_LINK_HOSTS = {"b23.tv", "www.b23.tv"}
@@ -138,25 +140,24 @@ def download_audio_from_url(
         ) from exc
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    resolved_url = resolve_short_url(url)
     options: dict[str, object] = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
-        "outtmpl": str(output_dir / "%(title)s [%(id)s].%(ext)s"),
         "quiet": quiet,
         "no_warnings": quiet,
         "noprogress": quiet,
         "noplaylist": True,
-        "restrictfilenames": True,
-        "http_headers": default_http_headers(resolved_url),
+        "restrictfilenames": False,
     }
     if cookies_from_browser:
         options["cookiesfrombrowser"] = tuple(cookies_from_browser.split(":"))
     if convert:
-        if shutil.which("ffmpeg") is None:
+        ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg", path="/opt/homebrew/bin:/usr/local/bin")
+        if ffmpeg is None:
             raise RuntimeError(
                 f"ffmpeg is required to convert the imported audio to {audio_format.upper()}. "
                 "Install it with: brew install ffmpeg (or use --keep-original to download the source audio unchanged)."
             )
+        options["ffmpeg_location"] = ffmpeg
         options["postprocessors"] = [
             {
                 "key": "FFmpegExtractAudio",
@@ -165,29 +166,54 @@ def download_audio_from_url(
             }
         ]
 
-    with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(resolved_url, download=True)
+    resolved_url = resolve_short_url(url)
+    options["http_headers"] = default_http_headers(resolved_url)
+    # yt-dlp may preserve server timestamps, so newest-in-directory is not a valid identity.
+    # Keep partial files and any postprocessing intermediates private to this request.
+    finished: list[str] = []
+    options["post_hooks"] = [finished.append]
+    with tempfile.TemporaryDirectory(prefix=".gss-import-", dir=output_dir) as scratch:
+        folder = Path(scratch)
+        # Limit metadata in bytes, never trim the absolute parent directory.
+        options["outtmpl"] = str(folder).replace("%", "%%") + "/%(title).120B [%(id).40B].%(ext)s"
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(resolved_url, download=True)
 
-    if "entries" in info:
-        first = info["entries"][0]
-        info = first if isinstance(first, dict) else {}
+        if not isinstance(info, dict):
+            raise RuntimeError("yt-dlp did not return a download result.")
+        if "entries" in info:
+            info = next((entry for entry in info["entries"] or [] if isinstance(entry, dict)), {})
+        for item in info.get("requested_downloads") or [info]:
+            if isinstance(item, dict) and item.get("filepath"):
+                finished.append(item["filepath"])
 
-    title = str(info.get("title") or "download")
-    if convert:
-        # Postprocessing swaps the container extension, e.g. m4a -> mp3.
-        candidate = output_dir / (title + "." + audio_format)
-        if candidate.exists():
-            return candidate
+        candidates = [
+            path for path in folder.iterdir()
+            if path.is_file() and not path.is_symlink() and path.stat().st_size
+            and (path.suffix.lower() == "." + audio_format if convert
+                 else path.suffix.lower() not in {".part", ".ytdl", ".json", ".tmp"})
+        ]
+        reported = {Path(name).resolve() for name in finished}
+        matched = [path for path in candidates if path.resolve() in reported]
+        if len(matched) == 1:
+            candidates = matched
+        if len(candidates) != 1:
+            raise RuntimeError("yt-dlp did not produce one identifiable audio file for this URL.")
 
-    candidates = sorted(
-        (path for path in output_dir.iterdir() if path.is_file()),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if convert:
-        for path in candidates:
-            if path.suffix.lower() == f".{audio_format}":
-                return path
-    if candidates:
-        return candidates[0]
-    raise RuntimeError(f"yt-dlp finished but no output file appeared in {output_dir}.")
+        source = candidates[0]
+        # Reserve a new name even on volumes without hard link support (e.g. exFAT).
+        destination = output_dir / source.name
+        index = 1
+        while True:
+            try:
+                destination.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                index += 1
+                destination = output_dir / f"{source.stem} ({index}){source.suffix}"
+        try:
+            os.replace(source, destination)
+            return destination
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise

@@ -24,10 +24,17 @@ class StatusSnapshot:
     error: str = ""
     updated_at: float = 0.0
     summary: str = ""
+    job_id: str = ""
+    output_dir: str = ""
+    manifest_file: str = ""
+    log_file: str = ""
+    provider: str = ""
+    warning: str = ""
 
 
 class StatusReporter:
-    def __init__(self, status_file: Path | None) -> None:
+    def __init__(self, status_file: Path | None, *, job_id: str = "") -> None:
+        self.job_id = job_id
         self.status_file = status_file
         self.log_file: Path | None = None
 
@@ -45,6 +52,11 @@ class StatusReporter:
         failed: bool = False,
         error: str = "",
         summary: str = "",
+        output_dir: str = "",
+        manifest_file: str = "",
+        log_file: str = "",
+        provider: str = "",
+        warning: str = "",
     ) -> None:
         if self.status_file is None:
             return
@@ -57,7 +69,8 @@ class StatusReporter:
             failed=failed,
             error=error,
             updated_at=time.time(),
-            summary=summary,
+            summary=summary, job_id=self.job_id, output_dir=output_dir,
+            manifest_file=manifest_file, log_file=log_file, provider=provider, warning=warning,
         )
         self.status_file.parent.mkdir(parents=True, exist_ok=True)
         # MVSep download workers call this from multiple threads; a unique tmp

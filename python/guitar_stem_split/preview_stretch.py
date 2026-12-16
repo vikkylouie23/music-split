@@ -9,6 +9,11 @@ import soundfile as sf
 
 
 def load_audio_for_stretch(input_file: Path) -> tuple[np.ndarray, int]:
+    if input_file.suffix.lower() == ".m4a":
+        from .audio_io import read_samples
+
+        samples, sample_rate = read_samples(input_file)
+        return np.ascontiguousarray(samples.T, dtype=np.float32), sample_rate
     audio, sample_rate = librosa.load(input_file.as_posix(), sr=None, mono=False)
     channels_first = np.asarray(audio, dtype=np.float32)
 

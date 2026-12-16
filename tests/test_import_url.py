@@ -88,6 +88,46 @@ class ExpandUrlTests(unittest.TestCase):
 
 
 class ImportUrlTests(unittest.TestCase):
+    def test_download_matches_reported_file_and_never_overwrites_existing_audio(self) -> None:
+        fake = MagicMock()
+
+        def extract(url, download):
+            options = fake.YoutubeDL.call_args.args[0]
+            folder = Path(options["outtmpl"]).parent
+            selected = folder / "Song [A].mp3"
+            selected.write_bytes(b"A")
+            (folder / "wrong.mp3").write_bytes(b"wrong")
+            options["post_hooks"][0](str(selected))
+            return {"title": "Song", "id": "A"}
+
+        fake.YoutubeDL.return_value.__enter__.return_value.extract_info.side_effect = extract
+        with tempfile.TemporaryDirectory() as output, patch.dict(sys.modules, {"yt_dlp": fake}), \
+                patch("guitar_stem_split.import_url.shutil.which", return_value="/usr/bin/ffmpeg"):
+            folder = Path(output)
+            prior = folder / "Song [A].mp3"
+            prior.write_bytes(b"original")
+            (folder / "Other [B].mp3").write_bytes(b"B")
+            imported = download_audio_from_url("https://example.com/A", folder)
+            self.assertEqual(imported.read_bytes(), b"A")
+            self.assertEqual(prior.read_bytes(), b"original")
+            self.assertEqual(len(list(folder.iterdir())), 3)
+
+    def test_ambiguous_download_does_not_choose_by_mtime(self) -> None:
+        fake = MagicMock()
+
+        def extract(url, download):
+            directory = Path(fake.YoutubeDL.call_args.args[0]["outtmpl"]).parent
+            for name in ("first", "second"):
+                (directory / f"{name}.wav").write_bytes(b"x")
+            return {}
+
+        fake.YoutubeDL.return_value.__enter__.return_value.extract_info.side_effect = extract
+        with tempfile.TemporaryDirectory() as output, patch.dict(sys.modules, {"yt_dlp": fake}), \
+                patch("guitar_stem_split.import_url.shutil.which", return_value="/usr/bin/ffmpeg"):
+            with self.assertRaisesRegex(RuntimeError, "identifiable"):
+                download_audio_from_url("https://example.com/A", Path(output), audio_format="wav")
+            self.assertEqual(list(Path(output).iterdir()), [])
+
     def test_download_returns_postprocessed_file(self) -> None:
         fake_ytdlp = types.ModuleType("yt_dlp")
 

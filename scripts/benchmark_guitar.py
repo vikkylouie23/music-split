@@ -4,10 +4,10 @@
 Strategies:
   htdemucs          guitar stem straight from the 6-stem Demucs run
   becruily          becruily Mel-Band RoFormer guitar model (non-commercial)
-  bandsplit-local   Demucs guitar stem -> BandSplitRNN Lead/Rhythm -> sum
+  bandsplit-local   Demucs guitar stem -> local Lead/Rhythm estimates
 
-Metrics are proxies computed without ground truth (see BENCHMARK.md):
-  vocal_bleed_corr   peak correlation of guitar/vocals RMS envelopes (lower = less bleed)
+Aligned reference stems enable SI-SDR. Other metrics are proxies (see BENCHMARK.md):
+  vocal_bleed_corr   peak correlation of guitar/vocals RMS envelopes
   quiet_to_loud_db   guitar energy in the mix's quiet frames vs loud frames
   energy_ratio_db    guitar RMS relative to the mix
   stereo_width       mid/side width of the guitar stem
@@ -23,7 +23,9 @@ CI smoke run without any copyrighted audio:
 from __future__ import annotations
 
 import argparse
+import math
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
@@ -46,31 +48,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--preset", default="ultra-clean", choices=["ultra-clean", "balanced", "faster"])
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
-    parser.add_argument("--max-seconds", type=float, default=120.0, help="Benchmark only the first N seconds (None = whole track).")
-    parser.add_argument("--reuse", action="store_true", help="Reuse existing strategy outputs.")
+    parser.add_argument("--references", type=Path, help="Aligned <song.ext>.lead_guitar.wav and .rhythm_guitar.wav files.")
+    parser.add_argument("--max-seconds", type=float, default=120.0, help="First N seconds (0 = whole track).")
+    parser.add_argument("--reuse", action="store_true", help="Reuse matching, verified complete track runs.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
-
-    tracks: list[Path] = []
-    if args.synthetic:
-        synthetic_path = output / "_synthetic_dual_guitar.wav"
-        synthesize_dual_guitar_track(synthetic_path, seconds=18.0)
-        tracks = [synthetic_path]
-    else:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.synthetic and args.references:
+        parser.error("--synthetic generates its own reference stems.")
+    if not math.isfinite(args.max_seconds) or args.max_seconds < 0:
+        parser.error("--max-seconds must be finite and nonnegative.")
+    try:
+        if args.synthetic:
+            with tempfile.TemporaryDirectory(prefix="gss-synthetic-") as scratch:
+                reference_dir = Path(scratch)
+                synthetic_path = reference_dir / "_synthetic_dual_guitar.wav"
+                synthesize_dual_guitar_track(synthetic_path, seconds=18.0, reference_dir=reference_dir)
+                return _run(args, [synthetic_path], reference_dir)
+        if not args.tracks.is_dir():
+            parser.error("--tracks must point to a directory of audio files.")
         tracks = sorted(
             path
             for path in args.tracks.iterdir()
             if path.is_file() and path.suffix.lower() in SUPPORTED_INPUT_SUFFIXES
         )
         if not tracks:
-            print(f"No supported audio files found in {args.tracks} (formats: {sorted(SUPPORTED_INPUT_SUFFIXES)})")
-            return 1
+            parser.error(f"No supported audio files found in {args.tracks} (formats: {sorted(SUPPORTED_INPUT_SUFFIXES)})")
+        return _run(args, tracks, args.references)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
 
+
+def _run(args: argparse.Namespace, tracks: list[Path], reference_dir: Path | None) -> int:
+    output = args.output.resolve()
     runtime = RuntimeOptions(
         device=args.device,
         output_format="wav",
@@ -83,12 +96,13 @@ def main(argv: list[str] | None = None) -> int:
         config=AppConfig(),
         runtime=runtime,
         strategies=tuple(args.strategies),
-        max_seconds=args.max_seconds,
+        max_seconds=args.max_seconds or None,
+        reference_dir=reference_dir,
         reuse=args.reuse,
     )
     print(render_markdown(report))
     print(f"\nFull results: {output / 'benchmark_results.json'}")
-    return 0
+    return int(any(result["error"] for track in report["tracks"].values() for result in track["strategies"].values()))
 
 
 if __name__ == "__main__":

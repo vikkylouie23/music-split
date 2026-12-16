@@ -9,7 +9,6 @@
 namespace
 {
 constexpr int maxRealtimeFeedIterations = 12;
-constexpr float silenceThreshold = 1.0e-6f;
 
 struct StretchTuning
 {
@@ -129,7 +128,9 @@ struct RealtimeTimeStretchAudioSource::Impl
         currentBlockSize = juce::jmax (32, samplesPerBlockExpected);
         if (auto* source = currentInputSource.load())
             source->prepareToPlay (currentBlockSize, currentSampleRate);
-        processingBuffer.setSize (2, currentBlockSize * 8, false, false, true);
+        // Prime even 32-frame host buffers within the bounded feed loop.
+        minimumFeedFrames = juce::jmax (currentBlockSize, (int) std::ceil (sampleRate * 0.025));
+        processingBuffer.setSize (2, juce::jmax (minimumFeedFrames, currentBlockSize * 8), false, false, true);
         interleavedInput.resize ((size_t) processingBuffer.getNumSamples() * 2u);
         interleavedOutput.resize ((size_t) processingBuffer.getNumSamples() * 2u);
 
@@ -208,8 +209,8 @@ struct RealtimeTimeStretchAudioSource::Impl
                 }
 
                 const auto remainingFrames = info.numSamples - outputFramesWritten;
-                const auto requestedInputFrames = juce::jlimit (currentBlockSize,
-                                                                currentBlockSize * 8,
+                const auto requestedInputFrames = juce::jlimit (minimumFeedFrames,
+                                                                processingBuffer.getNumSamples(),
                                                                 (int) std::ceil ((remainingFrames + currentBlockSize) / rate));
 
                 ensureProcessingCapacity (requestedInputFrames);
@@ -218,14 +219,8 @@ struct RealtimeTimeStretchAudioSource::Impl
                 juce::AudioSourceChannelInfo processingInfo (&processingBuffer, 0, requestedInputFrames);
                 source->getNextAudioBlock (processingInfo);
 
-                const auto silentInput = processingBuffer.getMagnitude (0, requestedInputFrames) <= silenceThreshold
-                                      && processingBuffer.getMagnitude (1, requestedInputFrames) <= silenceThreshold;
-
                 interleaveInput (requestedInputFrames);
                 soundTouch.putSamples (interleavedInput.data(), (uint) requestedInputFrames);
-
-                if (silentInput && soundTouch.numSamples() == 0)
-                    break;
             }
         }
         catch (const std::exception& e)
@@ -318,6 +313,7 @@ struct RealtimeTimeStretchAudioSource::Impl
     juce::String lastError;
     double currentSampleRate = 0.0;
     int currentBlockSize = 0;
+    int minimumFeedFrames = 0;
     bool prepared = false;
 };
 

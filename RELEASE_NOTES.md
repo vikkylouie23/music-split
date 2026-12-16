@@ -1,8 +1,6 @@
 # Release Notes
 
-Template + current draft for the first public drop. Fill the `TODO` markers
-before publishing; the checklist in [`scripts/package_release.sh`](scripts/package_release.sh)
-prints the same list when it builds a package.
+Local development build for evaluation. Complete the publishing checklist below before distributing it.
 
 ---
 
@@ -14,10 +12,11 @@ silicon). Source code and a packaged standalone app.
 ### Highlights
 
 - 6-stem extraction with HTDemucs; optional second-stage Lead/Rhythm guitar
-  split (local BandSplit checkpoint or MVSep API).
+  split. This local build uses feature-based estimates for guitar detail.
+  MVSep requires a separate confirmation to upload the full song and can consume credits.
 - Persistent separation daemon: model weights load once per session and every
-  later job skips the cold start; cooperative cancel; automatic fallback to
-  per-job processing.
+  later job skips the cold start; cooperative cancel; fallback to
+  per-job processing if daemon startup fails.
 - Practice tools: per-stem solo/mute, realtime pitch-preserved speed
   (35–100%), transpose ±12 semitones, A-B loop, offline practice-package
   export with a single-file HTML player, dual-guitar L/R split.
@@ -32,20 +31,14 @@ silicon). Source code and a packaged standalone app.
 ### Requirements
 
 - macOS 12+ on Apple silicon (Intel builds possible from source; untested).
-- ~4 GB disk for model weights on first run (downloaded automatically) —
-  TODO: confirm the exact first-run download list.
-- `ffmpeg` (e.g. `brew install ffmpeg`) only for MP3/FLAC import transcoding;
-  WAV works without it.
+- Bundled Python, Demucs 6s and Mel-Band RoFormer resources. Each format uses about 1 GB on this development machine. Local inference uses the included weights.
+- Link import requires ffmpeg for MP3, FLAC and WAV conversions. Local song files can be opened directly.
 
 ### Known issues
 
-- The becruily Mel-Band RoFormer guitar checkpoint is **non-commercial**;
-  the preset that uses it is disabled in the packaged app — TODO: decide
-  (drop the preset from the shipped build, or keep it with a clear notice).
-- Separation quality for Lead/Rhythm depends on the bundled BandSplit
-  checkpoint; see `BENCHMARK.md` for honest numbers.
-- Import requires content you have the rights to process; downloads are
-  single-track, audio-only.
+- The Mel guitar preset is enabled in this local build. Check the model terms in `MODEL_LICENSES.md` and resolve distribution rights before any public release.
+- The bundled model set lacks BandSplit weights. Feature-based lead and rhythm estimates can leak into one another. See `BENCHMARK.md` for the evaluation protocol.
+- AU and VST3 need testing in real hosts. A local ad-hoc signature does not provide Developer ID notarization.
 
 ### Upgrading
 

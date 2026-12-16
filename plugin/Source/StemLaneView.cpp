@@ -112,6 +112,7 @@ StemLaneView::StemLaneView()
     stemFileLabel.setInterceptsMouseClicks (false, false);
     waveformView.setWaveformAppearance (Theme::accent(), 0.82f, 0.88f);
     waveformView.setShowContainerChrome (false);
+    waveformView.setShowOutline (false);
     waveformView.setPlayheadGlowEnabled (false);
     waveformView.setInterceptsMouseClicks (false, false);
 
@@ -127,6 +128,7 @@ StemLaneView::StemLaneView()
 
     volumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     volumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    volumeSlider.setDoubleClickReturnValue (true, 1.0);
     volumeSlider.setRange (0.0, 1.5, 0.01);
     volumeSlider.setValue (1.0, juce::dontSendNotification);
     volumeSlider.setTooltip (Strings::tr ("Stem volume (0-150%)."));
@@ -136,6 +138,7 @@ StemLaneView::StemLaneView()
     volumeSlider.setMouseDragSensitivity (140);
     volumeSlider.onValueChange = [this]
     {
+        repaint();
         if (onVolumeChanged != nullptr)
             onVolumeChanged (volumeSlider.getValue());
     };
@@ -170,75 +173,30 @@ StemLaneView::~StemLaneView() = default;
 
 void StemLaneView::resized()
 {
-    auto bounds = getLocalBounds().reduced (18, 12);
-    auto leftColumnWidth = juce::jmin (240, juce::jmax (188, bounds.getWidth() / 3));
-    auto leftColumn = bounds.removeFromLeft (leftColumnWidth);
-    bounds.removeFromLeft (12);
-
-    constexpr int titleHeight = 20;
-    constexpr int fileHeight = 16;
-    constexpr int buttonHeight = 26;
-    constexpr int buttonWidth = 44;
-    constexpr int compactGap = 4;
-    constexpr int controlGap = 8;
-
-    stemNameLabel.setBounds (leftColumn.removeFromTop (titleHeight));
-    leftColumn.removeFromTop (compactGap);
-    stemFileLabel.setBounds (leftColumn.removeFromTop (fileHeight));
-
-    auto buttonRow = leftColumn.removeFromBottom (buttonHeight);
-    soloButton.setBounds (buttonRow.removeFromLeft (buttonWidth));
-    buttonRow.removeFromLeft (controlGap);
-    muteButton.setBounds (buttonRow.removeFromLeft (buttonWidth));
-    buttonRow.removeFromLeft (controlGap);
-    dragHandle->setBounds (buttonRow.removeFromRight (buttonWidth));
-    buttonRow.removeFromRight (controlGap);
-    volumeSlider.setBounds (buttonRow);
-
-    waveformView.setBounds (bounds.reduced (0, 2));
+    auto row = getLocalBounds().reduced (14, 0);
+    stemNameLabel.setBounds (row.removeFromLeft (88));
+    stemFileLabel.setVisible (false);
+    soloButton.setBounds (row.removeFromLeft (36).withSizeKeepingCentre (34, 32));
+    muteButton.setBounds (row.removeFromLeft (36).withSizeKeepingCentre (34, 32));
+    dragHandle->setBounds (row.removeFromRight (40).withSizeKeepingCentre (36, 30));
+    row.removeFromRight (52);
+    volumeSlider.setBounds (row.removeFromRight (juce::jlimit (94, 158, getWidth() / 8)));
+    waveformView.setBounds (row);
 }
 
 void StemLaneView::paint (juce::Graphics& g)
 {
-    auto outerBounds = getLocalBounds().toFloat().reduced (6.0f, 6.0f);
-    const auto cornerSize = 20.0f;
-    g.setColour ((selected ? Theme::accent() : juce::Colours::black).withAlpha (selected ? 0.08f : 0.12f));
-    g.fillRoundedRectangle (outerBounds.translated (0.0f, 2.0f), cornerSize);
-
-    g.setColour (selected ? Theme::panelRaised().interpolatedWith (stemColourCode, 0.10f)
-                          : Theme::panel());
-    g.fillRoundedRectangle (outerBounds, cornerSize);
-
+    auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (selected ? Theme::panel().interpolatedWith (stemColourCode, 0.11f) : Theme::panel());
+    g.fillRoundedRectangle (bounds, 7.0f);
+    g.setColour (stemColourCode);
     if (selected)
-    {
-        auto selectionWash = outerBounds.reduced (1.5f);
-        g.setColour (stemColourCode.withAlpha (0.12f));
-        g.fillRoundedRectangle (selectionWash, cornerSize - 2.0f);
-    }
-
-    if (stemColourCode.isTransparent())
-    {
-        g.setColour (selected ? Theme::focusRing().withAlpha (0.60f) : Theme::hairline().withAlpha (0.70f));
-    }
-    else
-    {
-        // Tint the lane border toward the stem colour so the coding reads even
-        // when the lane is idle, and strongly when selected.
-        const auto baseBorder = selected ? stemColourCode.withAlpha (0.72f)
-                                         : Theme::hairline().interpolatedWith (stemColourCode, 0.34f).withAlpha (0.90f);
-        g.setColour (baseBorder);
-    }
-    g.drawRoundedRectangle (outerBounds, cornerSize, 1.0f);
-
-    if (! stemColourCode.isTransparent())
-    {
-        auto indicator = juce::Rectangle<float> (outerBounds.getX() + 9.0f,
-                                                 outerBounds.getCentreY() - 17.0f,
-                                                 4.0f,
-                                                 34.0f);
-        g.setColour (stemColourCode.withAlpha (selected ? 0.95f : 0.60f));
-        g.fillRoundedRectangle (indicator, 2.0f);
-    }
+        g.drawRoundedRectangle (bounds, 7.0f, 1.0f);
+    g.fillRoundedRectangle (7.f, bounds.getCentreY() - 14.f, 3.f, 28.f, 1.5f);
+    g.setColour (Theme::textMuted());
+    g.setFont (Theme::mediumFont (13.f));
+    g.drawText (juce::String (juce::roundToInt (100 * volumeSlider.getValue())) + "%",
+                getLocalBounds().withTrimmedRight (54).removeFromRight (52), juce::Justification::centred);
 }
 
 void StemLaneView::mouseDown (const juce::MouseEvent& event)
@@ -249,6 +207,7 @@ void StemLaneView::mouseDown (const juce::MouseEvent& event)
 
 void StemLaneView::setVolume (double newVolume)
 {
+    repaint();
     volumeSlider.setValue (juce::jlimit (0.0, 1.5, newVolume), juce::dontSendNotification);
 }
 
@@ -260,7 +219,7 @@ double StemLaneView::getVolume() const noexcept
 void StemLaneView::setStemName (juce::String newName)
 {
     stemName = std::move (newName);
-    stemNameLabel.setText (stemName, juce::dontSendNotification);
+    stemNameLabel.setText (Strings::tr (stemName.replaceCharacter ('_', ' ')), juce::dontSendNotification);
     stemFileLabel.setText (currentStemFile.existsAsFile() ? currentStemFile.getFileName() : "No file loaded",
                            juce::dontSendNotification);
 

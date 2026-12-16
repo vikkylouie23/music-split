@@ -1,24 +1,33 @@
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import queue
 import threading
 import time
-import traceback
-import uuid
-from dataclasses import asdict
+from dataclasses import fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-from .config import AppConfig, RuntimeOptions
+from .config import RuntimeOptions
+from .jobs import (
+    apply_model_preset as _apply_model_preset,
+    build_config as _build_config,
+    build_runtime as _build_runtime,
+    execute_job,
+    job_identifier,
+)
 from .model_pool import ModelPool
 from .status import PipelineCancelledError
 
 JobRunner = Callable[[Path, dict[str, Any]], dict[str, Any]]
 
-MODEL_PRESET_MEL_BAND_ROFORMER_GUITAR = "mel-band-roformer-guitar"
+_REQUEST_FIELDS = {f.name for f in fields(RuntimeOptions)} | {
+    "job_id", "input", "output", "model_preset", "bs_roformer_tta", "mvsep_model_type",
+}
 
 
 class Job:
@@ -37,6 +46,10 @@ class Job:
     def snapshot(self) -> dict[str, Any]:
         return {
             "id": self.id,
+            "job_id": self.id,
+            "running": self.state in ("queued", "running"),
+            "failed": self.state in ("failed", "cancelled"),
+            "finished": self.state in ("failed", "cancelled", "done"),
             "state": self.state,
             "progress": self.progress,
             "phase": self.phase,
@@ -58,72 +71,11 @@ def _read_status_file(jobs_dir: Path, job_id: str) -> dict[str, Any] | None:
         return None
 
 
-def _apply_model_preset(payload: dict[str, Any]) -> None:
-    """Replicates the CLI's `--model-preset` resolution on the job payload."""
-    if payload.get("model_preset") != MODEL_PRESET_MEL_BAND_ROFORMER_GUITAR:
-        return
-    if not payload.get("process_mode") or payload["process_mode"] == "stems-only":
-        payload["process_mode"] = "guitar-only"
-    payload["guitar_splitter"] = "local"
-    payload["stems_backend"] = "bs-roformer"
-    payload["bs_roformer_model_type"] = "mel_band_roformer"
-
-
-def _build_runtime(payload: dict[str, Any]) -> RuntimeOptions:
-    allowed = {
-        "device",
-        "output_format",
-        "mp3_bitrate_kbps",
-        "one_click_preset",
-        "export_mid_side_debug",
-        "guitar_splitter",
-        "guitar_stem_model",
-        "process_mode",
-        "keep_intermediate",
-        "write_manifest",
-    }
-    runtime_values = {key: payload[key] for key in allowed if key in payload}
-    return RuntimeOptions(**runtime_values)
-
-
-def _build_config(payload: dict[str, Any]) -> AppConfig:
-    config = AppConfig()
-    overrides = {
-        "demucs_model_name": payload.get("demucs_model"),
-        "stem_separator_backend": payload.get("stems_backend"),
-        "bandsplit_checkpoint": Path(payload["bandsplit_checkpoint"]) if payload.get("bandsplit_checkpoint") else None,
-        "bs_roformer_model_type": payload.get("bs_roformer_model_type"),
-        "bs_roformer_use_tta": payload.get("bs_roformer_tta"),
-        "bs_roformer_repo_dir": Path(payload["bs_roformer_repo"]) if payload.get("bs_roformer_repo") else None,
-        "bs_roformer_config_path": Path(payload["bs_roformer_config"]) if payload.get("bs_roformer_config") else None,
-        "bs_roformer_checkpoint": Path(payload["bs_roformer_checkpoint"]) if payload.get("bs_roformer_checkpoint") else None,
-        "mvsep_api_token": payload.get("mvsep_api_token"),
-        "mvsep_api_token_file": Path(payload["mvsep_token_file"]) if payload.get("mvsep_token_file") else None,
-        "mvsep_lead_rhythm_model_type": payload.get("mvsep_model_type"),
-    }
-    for field_name, value in overrides.items():
-        if value is not None:
-            setattr(config.model, field_name, value)
-    return config
-
-
 def run_job_with_pool(pool: ModelPool, jobs_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
-    from .pipeline import run_pipeline
-
-    job_id = payload["job_id"]
-    input_file = Path(payload["input"]).resolve()
-    output_dir = Path(payload["output"]).resolve()
-    jobs_dir.mkdir(parents=True, exist_ok=True)
-    _apply_model_preset(payload)
-    runtime = _build_runtime(payload)
-    config = _build_config(payload)
-    return run_pipeline(
-        input_file,
-        output_dir,
-        config=config,
-        runtime=runtime,
-        status_file=jobs_dir / f"{job_id}.status.json",
-        log_file=jobs_dir / f"{job_id}.log",
+    job_id = job_identifier(payload["job_id"])
+    return execute_job(
+        payload, status_file=jobs_dir / f"{job_id}.status.json",
+        log_file=Path(payload["output"]).resolve() / "guitar_stem_split.log",
         model_pool=pool,
     )
 
@@ -147,6 +99,7 @@ class PipelineServer:
         pool: ModelPool | None = None,
         runner: JobRunner | None = None,
     ) -> None:
+        self._token = os.environ.get("GSS_DAEMON_TOKEN", "")
         self.host = host
         self.port = port
         self.jobs_dir = jobs_dir
@@ -154,14 +107,14 @@ class PipelineServer:
         self.runner: JobRunner = runner or (lambda job_dir, payload: run_job_with_pool(self.pool, job_dir, payload))
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
-        self._queue: "queue.Queue[Job]" = queue.Queue()
+        self._queue: "queue.Queue[Job | None]" = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, name="pipeline-worker", daemon=True)
         self._server: ThreadingHTTPServer | None = None
 
     def start(self) -> None:
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
-        self._worker.start()
         self._server = ThreadingHTTPServer((self.host, self.port), self._make_handler())
+        self._worker.start()
         self._http_thread = threading.Thread(target=self._server.serve_forever, name="pipeline-http", daemon=True)
         self._http_thread.start()
 
@@ -174,12 +127,15 @@ class PipelineServer:
     def serve_forever(self) -> None:
         if self._server is None:
             self.start()
-        assert self._server is not None
-        self._server.serve_forever()
+        self._http_thread.join()
 
     def shutdown(self) -> None:
         if self._server is not None:
             self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+            self._queue.put(None)
+            self._worker.join(timeout=2)
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         server = self
@@ -196,12 +152,21 @@ class PipelineServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _authenticated(self) -> bool:
+                provided = self.headers.get("X-GSS-Token", "")
+                if server._token and not hmac.compare_digest(provided.encode(), server._token.encode()):
+                    self._send(401, {"error": "Unauthorized"})
+                    return False
+                return True
+
             def do_GET(self) -> None:  # noqa: N802
+                if not self._authenticated():
+                    return
                 parsed = urlparse(self.path)
                 if parsed.path == "/health":
                     with server._lock:
                         jobs = server._jobs.values()
-                        states = {state: sum(1 for job in jobs if job.state == state) for state in ("queued", "running", "done", "failed")}
+                        states = {state: sum(1 for job in jobs if job.state == state) for state in ("queued", "running", "done", "failed", "cancelled")}
                     self._send(200, {"ok": True, "model_pool": server.pool.stats(), "jobs": states})
                     return
                 if parsed.path.startswith("/jobs/"):
@@ -217,9 +182,8 @@ class PipelineServer:
                         snapshot["phase"] = str(status.get("phase", ""))
                         snapshot["message"] = str(status.get("message", ""))
                         snapshot["summary"] = str(status.get("summary", ""))
-                        snapshot["running"] = bool(status.get("running", False))
-                        snapshot["finished"] = bool(status.get("finished", False))
-                        snapshot["failed"] = bool(status.get("failed", False))
+                        for field in ("manifest_file", "output_dir", "log_file", "provider", "warning"):
+                            snapshot[field] = status.get(field, "")
                         if status.get("updated_at"):
                             snapshot["updated_at"] = float(status["updated_at"])
                         if status.get("error"):
@@ -229,6 +193,8 @@ class PipelineServer:
                 self._send(404, {"error": "not found"})
 
             def do_POST(self) -> None:  # noqa: N802
+                if not self._authenticated():
+                    return
                 path = urlparse(self.path).path
                 if path.endswith("/cancel") and path.startswith("/jobs/"):
                     job_id = path[: -len("/cancel")].rsplit("/", 1)[-1]
@@ -237,42 +203,58 @@ class PipelineServer:
                         if job is None:
                             self._send(404, {"error": f"unknown job {job_id}"})
                             return
-                        job.cancel_requested = True
-                        job.updated_at = time.time()
                         if job.state in {"queued", "running"}:
+                            job.cancel_requested = True
+                            job.updated_at = time.time()
                             cancel_marker = server.jobs_dir / f"{job_id}.status.json.cancel"
                             cancel_marker.parent.mkdir(parents=True, exist_ok=True)
-                            cancel_marker.write_text("cancel", encoding="utf-8")
+                            cancel_marker.touch()
                             if job.state == "queued":
-                                job.state = "cancelled"
+                                job.phase = job.state = "cancelled"
                                 job.message = "Cancelled before starting."
                     self._send(200, job.snapshot())
                     return
                 if path != "/jobs":
                     self._send(404, {"error": "not found"})
                     return
-                length = int(self.headers.get("Content-Length", "0"))
                 try:
-                    payload = json.loads(self.rfile.read(length) or b"{}")
-                except json.JSONDecodeError as exc:
-                    self._send(400, {"error": f"invalid JSON: {exc}"})
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 65536:
+                        raise ValueError("Invalid request size")
+                    payload = json.loads(self.rfile.read(length))
+                    if not isinstance(payload, dict) or payload.keys() - _REQUEST_FIELDS:
+                        raise ValueError("Unknown job options")
+                    for field in ("input", "output"):
+                        value = payload.get(field)
+                        if not isinstance(value, str) or not value.strip() or "\0" in value:
+                            raise ValueError("Input and output paths are required")
+                    job_id = job_identifier(payload.get("job_id"))
+                    options = dict(payload)
+                    _apply_model_preset(options)
+                    _build_runtime(options)
+                    if type(options.get("bs_roformer_tta", False)) is not bool or type(options.get("mvsep_model_type", 0)) is not int:
+                        raise ValueError("Invalid model options")
+                except (ValueError, TypeError, RecursionError) as exc:
+                    self._send(400, {"error": str(exc)})
                     return
-                if "input" not in payload or "output" not in payload:
-                    self._send(400, {"error": "'input' and 'output' are required"})
-                    return
-                job_id = uuid.uuid4().hex[:12]
-                job = Job(job_id, payload)
+
                 with server._lock:
-                    server._jobs[job_id] = job
-                server._queue.put(job)
-                self._send(202, {"id": job_id, "state": "queued"})
+                    # Retried submissions must not start a second upload.
+                    existing = server._jobs.get(job_id)
+                    if existing and existing.payload == payload:
+                        code, result = 202, {"id": job_id, "state": existing.state}
+                    elif existing or (server.jobs_dir / f"{job_id}.status.json").exists():
+                        code, result = 409, {"error": "Job ID already used"}
+                    else:
+                        job = Job(job_id, payload)
+                        server._jobs[job_id] = job
+                        server._queue.put(job)
+                        code, result = 202, {"id": job_id, "state": "queued"}
+                self._send(code, result)
 
         return Handler
 
     def _worker_loop(self) -> None:
-        import os
-        import queue as queue_module
-
         # Idle unload: a practice session leaves the daemon open for hours;
         # after this many idle seconds the model weights are released so they
         # stop pinning RAM. 0 disables. The next job reloads on demand.
@@ -285,11 +267,10 @@ class PipelineServer:
         while True:
             try:
                 job = self._queue.get(timeout=5)
-            except queue_module.Empty:
+            except queue.Empty:
                 if (
                     idle_unload_secs > 0
                     and time.time() - last_busy_at >= idle_unload_secs
-                    and self.pool.stats()["demucs_models"]
                 ):
                     released = self.pool.clear()
                     if released:
@@ -299,9 +280,12 @@ class PipelineServer:
                         )
                 continue
 
+            if job is None:
+                self._queue.task_done()
+                return
             try:
                 if job.cancel_requested:
-                    job.state = "cancelled"
+                    job.phase = job.state = "cancelled"
                     job.message = "Cancelled before starting."
                 else:
                     job.state = "running"
@@ -311,17 +295,17 @@ class PipelineServer:
                     payload = dict(job.payload)
                     payload["job_id"] = job.id
                     job.manifest = self.runner(self.jobs_dir, payload)
-                    job.state = "done"
+                    job.phase = job.state = "done"
                     job.progress = 1.0
                     job.message = "Finished."
             except PipelineCancelledError:
-                job.state = "cancelled"
+                job.phase = job.state = "cancelled"
                 job.error = None
                 job.message = "Separation cancelled."
             except Exception as exc:
-                job.state = "failed"
+                job.phase = job.state = "failed"
                 job.error = f"{exc}"
-                job.message = traceback.format_exc(limit=5)
+                job.message = "Separation failed."
             finally:
                 job.updated_at = time.time()
                 last_busy_at = time.time()
@@ -333,6 +317,11 @@ class PipelineServer:
                     except OSError:
                         pass
                 self._queue.task_done()
+                with self._lock:
+                    completed = [key for key, value in self._jobs.items()
+                                 if value.state in ("done", "failed", "cancelled")]
+                    for old_id in completed[:-100]:
+                        del self._jobs[old_id]
 
 
 def serve_forever(host: str, port: int, jobs_dir: Path, *, pool: ModelPool | None = None) -> None:
@@ -341,3 +330,5 @@ def serve_forever(host: str, port: int, jobs_dir: Path, *, pool: ModelPool | Non
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.shutdown()

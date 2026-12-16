@@ -5,6 +5,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <optional>
+#include <map>
 #include <set>
 #include <atomic>
 #include <deque>
@@ -134,6 +135,7 @@ private:
         juce::String stemName;
         juce::File file;
         juce::File playbackFile;
+        bool includedInMix = false;
         bool soloed = false;
         bool muted = false;
         double volume = 1.0;
@@ -166,7 +168,15 @@ private:
     void deleteSelectedTrackEntry();
     void rebuildVisibleTrackList();
     void updateFilter (const juce::String& searchText);
-    bool tryResolvePendingTrackFromHistory();
+    void exportPracticeFiles();
+    juce::File exportBase;
+    bool exportBusy = false;
+    bool detailsExpanded = false;
+    juce::TextButton originalButton, guitarButton, backingButton, mixButton, detailsButton;
+    juce::TextButton markAButton, markBButton, resetButton, exportButton;
+    juce::ComboBox downloadsBox;
+    juce::StringArray downloadedPaths;
+    juce::Label clickVolumeLabel;
     void restoreTrackSelection();
     void loadTrackPreview (const TrackMetadata& track);
     void clearTrackPreview();
@@ -181,7 +191,8 @@ private:
     juce::String currentWorkflowLabel() const;
     void setActiveTab (EditorTab tab);
     void refreshTabState();
-    void refreshVisibleSections();
+    void refreshDownloads();
+    void refreshPracticeButtons();
     void refreshRunButtonAppearance();
     void refreshSettingsSummary();
     void refreshPreviewState();
@@ -210,16 +221,19 @@ private:
                             std::function<void(const juce::Array<juce::var>& results)> onResults,
                             std::function<void(const juce::String& error)> onError);
     void startPreviewPlayback();
-    void beginCountIn();
-    void finishCountInAndPlay();
+    enum class MonitorMode { original, guitar, backing, custom };
+    void selectMonitorMode (MonitorMode);
+    void resetPracticeSettings();
+    void markLoopPoint (bool isStart);
+    bool activateStemMix (int laneIndex);
+    void updateStemMixControls();
+    void seekPreviewSources (double seconds);
     void syncMetronomeToPlaybackState();
+    juce::var buildWorkspaceSnapshot();
     void applyWorkspaceStateForActiveTrack();
     // Saves workspace state; async by default (background thread), synchronous
     // for shutdown so the final snapshot is guaranteed to land.
     bool saveWorkspaceStateNow (bool synchronous = false);
-    juce::String runWorkspaceStateCommand (const juce::StringArray& args,
-                                           juce::String& stdOut,
-                                           juce::String& stdErr);
     juce::String translateBackendMessage (const juce::String& message) const;
     void refreshStemLanes();
     void updateStemLanePlayheads();
@@ -228,7 +242,6 @@ private:
     void loadStemLanesFromManifest (const juce::File& manifestFile);
     void importAudioFile (const juce::File& file);
     bool loadStandalonePreviewFile (const juce::File& file);
-    bool configureStemPlaybackFile (StemTrackState& state, const juce::File& file);
     void clearStandalonePreviewFile();
     void handleStemLaneSelectionRequest (int laneIndex, juce::ModifierKeys modifiers);
     std::vector<int> getGroupedStemLaneIndices (int triggerLaneIndex) const;
@@ -236,24 +249,14 @@ private:
     void applyGroupedStemMuteState (int triggerLaneIndex, bool shouldMute);
     void beginGroupedStemDrag (int triggerLaneIndex);
     bool shouldMonitorStems() const;
-    bool isAnyPreviewRunning() const;
     bool shouldIncludeStemInMonitor (const StemTrackState& state, bool anySolo) const;
     double getSynchronizedTimelinePositionSeconds() const;
     juce::AudioSource* getDesiredPreviewAudioSource();
     void requestPitchPreservedPreviewRate (double rate);
-    void applyPitchPreservedPreviewRate (double rate,
-                                         juce::File previewPlaybackFile,
-                                         std::vector<juce::File> stemPlaybackFiles,
-                                         double timelinePositionSeconds,
-                                         bool resumePlayback);
     bool isStandalonePreviewBypassed() const;
     void applyStandalonePreviewGain();
-    std::vector<size_t> collectPitchPreservedStemIndicesForCurrentMonitorSelection() const;
-    bool currentMonitorSelectionNeedsPitchPreservedStems (double rate) const;
     void rebuildStemMonitorInputs();
     void syncMonitoringSourceToTrackState();
-    void startStemMonitoring();
-    void stopStemMonitoring();
     void setAllPreviewPositions (double seconds);
     double getCurrentPreviewPositionSeconds() const;
     double getCurrentPreviewLengthSeconds() const;
@@ -371,7 +374,7 @@ private:
     juce::MixerAudioSource stemsMixer;
     RealtimeTimeStretchAudioSource realtimeStretchSource;
     MetronomeAudioSource metronomeSource;
-    juce::MixerAudioSource clickMixer;
+    PracticePlaybackSource practicePlayback { realtimeStretchSource, metronomeSource };
     juce::AudioSourcePlayer previewPlayer;
     TrackDatabase trackDatabase;
     std::vector<TrackMetadata> fullTrackItems;
@@ -389,12 +392,10 @@ private:
     bool standaloneWindowConfigured = false;
     bool transportButtonsInitialized = false;
     bool lastTransportLoaded = false;
-    bool lastTransportBusy = false;
     bool lastTransportLoopAvailable = false;
     bool lastTransportLoopEnabled = false;
     bool lastTransportPlaying = false;
     double lastStyledSpeedRate = -1.0;
-    bool lastSpeedBusy = false;
     juce::uint32 lastHistoryPollMs = 0;
     juce::uint32 delayedTrackRefreshAtMs = 0;
     juce::Time runStartedAt;
@@ -405,8 +406,10 @@ private:
     double loopStartSeconds = 0.0;
     double loopEndSeconds = 0.0;
     bool previewAudioCallbackAttached = false;
-    bool stemsMonitoringActive = false;
+    MonitorMode monitorMode = MonitorMode::original;
+    bool useGuitarDetails = false;
     bool previewPlaybackActive = false;
+    bool stemsMonitoringActive = false;
     bool lastPreviewBypassed = false;
     bool metronomeEnabled = false;
     bool countInEnabled = false;
@@ -415,19 +418,22 @@ private:
     double activeClickVolume = 1.0;
     std::vector<int> activeBeatGroups { 4 };
     std::deque<juce::uint32> bpmTapTimestamps;
-    juce::uint32 countInEndAtMs = 0;
     bool countInPending = false;
     bool workspaceDirty = false;
     juce::uint32 lastWorkspaceSaveAtMs = 0;
     bool urlImportInProgress = false;
     std::shared_ptr<std::atomic<bool>> urlImportCancelToken;
     double selectedPlaybackRate = 1.0;
-    double requestedPlaybackRate = 1.0;
     int selectedTransposeSemiTones = 0;
-    bool previewStretchBusy = false;
     double masterTimelineSeconds = 0.0;
-    double masterTimelineAnchorSeconds = 0.0;
-    double masterTimelineAnchorTimestampMs = 0.0;
+    juce::int64 workspaceRevision = 0;
+    struct WorkspaceSave
+    {
+        juce::var snapshot;
+        std::atomic<bool> failed { false };
+    };
+    std::map<juce::String, std::shared_ptr<WorkspaceSave>> workspaceCache;
+    juce::ThreadPool workspaceWriter { 1 };
     EditorTab activeTab = EditorTab::separation;
     int currentTimerHz = 60;
     juce::File lastPreviewFile;

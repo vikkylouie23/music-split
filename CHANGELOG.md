@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-17 · Local practice build
+
+- New runs preserve earlier files. The worker and CLI share job IDs, presets, model lookup, history and output metadata. The editor follows the selected job through completion.
+- Practice view puts guitar first, with direct monitoring choices, A/B controls, click settings and realtime speed and pitch. Each library entry saves its own mix and practice state.
+- Local and cloud choices are separate. The app identifies feature-based estimates and requires confirmation before uploading a song.
+- Added M4A decoding, download selection fixes, portable practice exports, independent lead/rhythm reference metrics and isolated editor tests.
+- Standalone, AU and VST3 now include local resources. Bundle verification checks model digests, source freshness, version and an offline CPU inference.
+
 ## mixer-volumes-idle-unload-2026-10-18
 
 - Per-stem volume: every stem lane gains a 0–150% volume slider (between M and the drag handle) applied live through the transport gain and persisted per song (`volumes` in workspace state) — quiet the vocals, boost the guitar, without touching solo/mute.

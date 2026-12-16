@@ -1,55 +1,69 @@
-# 吉他提取质量基准（Benchmark）
+# 吉他提取与主音、节奏分离基准
 
-> P0 抄作业清单第 1 项。目的：给 Stage 1 / Stage 2 的吉他轨质量一个可复现、可对外解释的证据，而不是“听起来还行”。
+先回答两个问题。一首歌中，吉他总轨提取得怎样？给定一条干净的吉他总轨，主音和节奏又分得怎样？两条估算轨的和即使完全重建了输入吉他，主音与节奏也有可能互换。只有提供独立参考轨才能进行声部评分。
 
-## 对比的策略
+## 快速检查
 
-| 策略 | 说明 |
+在项目根目录使用已安装模型的本地运行时。以下命令生成确定性的合成双吉他和参考轨，取前 6 秒跑 CPU。合成信号只用于验证流程和指标，不代表真实录音的质量。
+
+```bash
+runtime/bin/python scripts/benchmark_guitar.py \
+  --synthetic --output /tmp/gss-benchmark \
+  --strategies htdemucs bandsplit-local --device cpu --max-seconds 6
+```
+
+比较自己有权使用的歌曲时，将混音和参考轨分别放在两个目录。请使用同步导出的 WAV，保留原始声像与相对音量。示例目录结构如下。
+
+```text
+songs/Song.wav
+refs/Song.wav.lead_guitar.wav
+refs/Song.wav.rhythm_guitar.wav
+```
+
+```bash
+runtime/bin/python scripts/benchmark_guitar.py \
+  --tracks songs --references refs --output benchmark_results \
+  --strategies htdemucs bandsplit-local \
+  --device auto --preset balanced --max-seconds 120
+```
+
+- 参考文件名保留输入的完整文件名和扩展名。指定 `--references` 时每首歌都需两条参考轨，重采样和截取后的长度必须相同。脚本不做自动对齐，编码延迟会影响结果。
+- 没有独立参考轨时省略 `--references`。仍会导出各声部和总轨的描述性指标。缺失或无法定义的分数以 `—` 或 JSON 的 `null` 表示。
+- `--max-seconds` 默认为 120，设为 0 处理整曲。若要比较歌曲中段，先把所有输入与参考轨同步裁成同一片段。
+- 比较时固定曲目、设备、预设和截取区间。记录失真双吉他、清音琶音、人声重叠、主音和节奏交替等不同段落，配合相同响度、隐藏策略名称的试听，分别判断漏音、串音、起音和可辨识度。
+
+## 如何读结果
+
+| 输出行 | 输入与用途 |
 |---|---|
-| `htdemucs` | 6 轨 Demucs 直接输出的 `guitar` 轨（当前默认） |
-| `becruily` | becruily Mel-Band RoFormer 吉他专属模型（非商用，见 [models/MODEL_LICENSES.md](models/MODEL_LICENSES.md)） |
-| `bandsplit-local` | Demucs 吉他轨 → BandSplitRNN Lead/Rhythm → 两轨相加（我们 Stage 2 的合并结果） |
+| `htdemucs` | 从整曲提取六轨中的吉他，使用同次输出的人声作为包络对照。 |
+| `becruily` | 从整曲直接提取吉他。单独运行时没有 Demucs 人声对照。此模型仅限非商用，需安装 MSST 和对应权重，详见 [模型许可](models/MODEL_LICENSES.md)。 |
+| `bandsplit-local` | 使用 Demucs 吉他作输入，分别评估端到端的主音和节奏。只选此策略时自动运行 `htdemucs`。没有 BandSplitRNN 权重时会标注 `local-feature`。 |
+| `stage 2 only` | 有参考轨时，额外用干净的主音加节奏运行一次本地拆分。与上一行对比，可以判断第一阶段对结果的影响。 |
 
-Bunri 的实测结论（NOTES.md）是 becruily 相对 htdemucs 人声串入降到约 1/3；本基准用于在我们自己的曲目集上独立复核这一结论，并量化 Stage 2 的增量。
+脚本默认尝试三个策略。若只需本地 Demucs 与特征估算，使用上方显式指定策略的命令。任何策略报错时脚本返回非零退出码。
 
-## 指标（无 ground truth 的代理指标）
+**有参考轨时**，`guitar_si_sdr_db` 量化吉他总轨与参考总和的相似度。只有主音和节奏的独立 SI-SDR 才能反映各自声部的还原程度。各声道去直流后共用一个缩放系数，保留声像误差，分数越高越好。静音时无定义，极端值限在 ±120 dB。SI-SDR 对统一的音量变化不敏感，请同时查看能量指标。
 
-没有分轨母带时无法算真 SDR，因此全部用可复现的代理指标，**方向性解释，不做绝对质量判断**：
+JSON 中的 `metrics` 与 `isolated_metrics` 分别是端到端与仅第二阶段的结果。两者都按 `lead_guitar`、`rhythm_guitar` 提供以下诊断。按 20 ms 非重叠窗计算双声道均方能量，相对本轨峰值高于 −40 dB 视为活跃。没有适用帧时不计分。
 
-- `vocal_bleed_corr`：吉他轨与人声轨 100ms RMS 包络的峰值归一化互相关。越低 = 人声串入越少。人声轨来自同一次 Demucs 六轨分离。
-- `quiet_to_loud_db`：以原曲 RMS 的下 25% 帧为“安静段”、上 25% 为“响亮段”，吉他轨在两组帧上的能量差（dB）。显著为负 = 模型丢掉了安静段（如分解和弦琶音）。
-- `quiet_energy_ratio`：安静段吉他能量 / 原曲能量的比值。
-- `energy_ratio_db`：吉他轨 RMS 相对原曲的 dB，衡量分离的“激进程度”（配合串入指标一起读）。
-- `stereo_width`：吉他轨的 mid/side 宽度。
-- `spectral_centroid_hz` / `spectral_rolloff_hz`：吉他轨的频谱位置与亮度的粗描。
+| 指标 | 解释 |
+|---|---|
+| `leakage_db` | 只有另一把吉他活跃时，输出能量相对另一把参考吉他的 dB。数值越低，残留越少。端到端结果也可能包含人声等其他干扰。 |
+| `dropout_fraction` | 目标活跃时，输出比参考低超过 20 dB 的帧占比。整体音量偏低也会使该值升高。 |
+| `attack_energy_delta_db` | 参考轨相邻窗的能量增量超过参考峰值能量 10% 的帧中，输出与参考能量的 dB 差。接近零表示起音段能量相近。 |
 
-## 用法
+**没有参考轨时**，以下指标只能提示需要试听的位置，不能单独证明分离质量。
 
-用自己的曲目（优先选含双吉他、分解和弦前奏、以及有人声段落的歌，5–10 首效果最好）：
+- `vocal_bleed_corr` 记录吉他与人声的 100 ms RMS 包络在不同时移下的最大绝对相关性。两轨共享节拍也会提高此值。
+- `quiet_to_loud_db` 使用混音 RMS 的低、高四分位帧，按 10 × log₁₀ 计算吉他功率比。振幅 0.1 与 1 对应 −20 dB。编曲也会影响安静段的吉他能量。
+- `quiet_energy_ratio` 是安静段吉他和混音的能量比，`energy_ratio_db` 是整段的能量比换算为 dB。
+- `stereo_width` 为侧声道与中声道的 RMS 比值，频谱质心和 85% 滚降点描述音色亮度。
 
-```bash
-runtime/bin/python scripts/benchmark_guitar.py \
-  --tracks /path/to/my/songs \
-  --output benchmark_results \
-  --device auto \
-  --max-seconds 120
-```
+## 文件、缓存和隐私
 
-无版权的 CI 冒烟（合成双吉他音轨，仅验证流程与指标，不代表真实质量）：
+`benchmark_results.json` 保存最新报告。各轨路径相对输出目录，`parts` 和 `isolated_parts` 分别指向两组声部文件。控制台显示 Markdown 表格，耗时仅包含各策略本次主运行，额外的参考拆分和指标计算不计入。缓存命中时显示 `cached`，JSON 保留原始耗时。
 
-```bash
-runtime/bin/python scripts/benchmark_guitar.py \
-  --synthetic \
-  --output /tmp/gss-benchmark \
-  --strategies htdemucs \
-  --max-seconds 6
-```
+默认每次创建独立工作目录。加上 `--reuse` 时，只有歌曲和参考轨 SHA-256、模型文件摘要、策略、设备、预设、参数与截取时长相符，且报告引用的音频均通过摘要检查，才复用整首歌的成功结果。改动分离代码后，先不加 `--reuse` 重新运行。旧目录不会自动删除。
 
-结果写入 `benchmark_results.json`，控制台输出 Markdown 汇总表。`--reuse` 跳过已完成策略；`--max-seconds` 先把输入截到前 N 秒再跑全部策略（保证横向可比，且省时间）。
-
-## 已知局限（诚实声明）
-
-- 代理指标无法替代真实 SDR；人声串入指标依赖 Demucs 人声轨本身的质量。
-- `quiet_to_loud_db` 的“安静段”定义在原曲上，不等于真实吉他安静段。
-- `becruily` 策略需要 `third_party/Music-Source-Separation-Training` 与 `models/mel_band_roformer_guitar/` 就绪，且该模型仅限非商用。
-- 结论应按“同一曲目集、同一设备、同一 `--max-seconds`”横向比较。
+输出目录含歌曲名称、混音副本、模型输出和摘要，错误信息也可能含本机路径。对外分享前请审查报告和授权范围，不要直接分发整个目录。

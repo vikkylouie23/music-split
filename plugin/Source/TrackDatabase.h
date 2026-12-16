@@ -20,6 +20,9 @@ struct TrackMetadata
     int stemCount = 0;
     int guitarDetailCount = 0;
     bool success = false;
+    juce::var workspace;
+
+    juce::String workspaceKey() const { return id.isNotEmpty() ? id : inputMd5; }
 };
 
 class TrackDatabase
@@ -29,6 +32,8 @@ public:
 
     bool refreshFromHistory();
     bool deleteTrackById (const juce::String& trackId);
+    static bool saveWorkspace (const juce::File& historyFile, const juce::String& entryKey,
+                               const juce::var& snapshot);
     const std::vector<TrackMetadata>& getTracks() const noexcept;
 
     juce::File getHistorySourceFile() const;
